@@ -19,7 +19,20 @@ import CameraDirectorPanel from './panels/CameraDirectorPanel.vue'
 import PerformancePanel from './panels/PerformancePanel.vue'
 
 const studio = inject(StudioKey)!
-const { colorBy, pointColorBy, opacity, outlinedBorders, showOrientation, linkZoom, linkPan, cloud } = studio
+const {
+  colorBy,
+  pointColorBy,
+  opacity,
+  outlinedBorders,
+  showOrientation,
+  hideGround,
+  edlEnabled,
+  isolateSelected,
+  workspacePreset,
+  linkZoom,
+  linkPan,
+  cloud,
+} = studio
 
 /** 当前点云是否带逐点语义标签 */
 const hasSemantics = computed(() => !!cloud.value?.labels?.length)
@@ -37,9 +50,9 @@ const tab = ref<Tab>('objects')
     <nav class="rp-tabs">
       <button :class="{ on: tab === 'objects' }" @click="tab = 'objects'">对象</button>
       <button :class="{ on: tab === 'labels' }" @click="tab = 'labels'">标签</button>
-      <button :class="{ on: tab === 'tasks' }" @click="tab = 'tasks'">任务</button>
-      <button :class="{ on: tab === 'vla' }" @click="tab = 'vla'">VLA</button>
-      <button :class="{ on: tab === 'more' }" @click="tab = 'more'">更多</button>
+      <button v-if="workspacePreset === 'vla'" :class="{ on: tab === 'tasks' }" @click="tab = 'tasks'">任务</button>
+      <button v-if="workspacePreset === 'vla'" :class="{ on: tab === 'vla' }" @click="tab = 'vla'">VLA</button>
+      <button v-if="workspacePreset !== 'basic'" :class="{ on: tab === 'more' }" @click="tab = 'more'">更多</button>
     </nav>
 
     <div class="rp-body">
@@ -91,6 +104,15 @@ const tab = ref<Tab>('objects')
           </label>
           <label class="check-row"> <input v-model="outlinedBorders" type="checkbox" /> 仅描边（不填充面） </label>
           <label class="check-row"> <input v-model="showOrientation" type="checkbox" /> 显示朝向短线 </label>
+          <label class="check-row" title="使用 RANSAC 平面拟合隐藏地面点云，便于看清低矮障碍物">
+            <input v-model="hideGround" type="checkbox" /> 隐藏地面点云
+          </label>
+          <label class="check-row" title="Eye-Dome Lighting 风格深度增强着色，提升 3D 立体感">
+            <input v-model="edlEnabled" type="checkbox" /> 深度增强着色 (EDL)
+          </label>
+          <label class="check-row" title="仅渲染当前选中框周边的局部点云，减少背景遮挡">
+            <input v-model="isolateSelected" type="checkbox" /> 局部聚焦选中框
+          </label>
           <label class="check-row" title="三张正交视图同步到相同「米/像素」，方便比较各处比例">
             <input v-model="linkZoom" type="checkbox" /> 三视图联动缩放
           </label>

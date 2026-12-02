@@ -19,6 +19,7 @@ const {
   lastSavedAt,
   calib,
   layout,
+  workspacePreset,
   autosaveEnabled,
   menuOpen,
   showHelp,
@@ -254,6 +255,11 @@ const saveText = () => {
     </div>
 
     <div class="tb-right">
+      <select v-model="workspacePreset" class="tb-text" title="工作区模式：按需展示右侧面板">
+        <option value="basic">基础 3D</option>
+        <option value="4d">4D 时序</option>
+        <option value="vla">多任务 VLA</option>
+      </select>
       <span class="save-state" :class="saveState" title="自动保存到浏览器 IndexedDB">{{ saveText() }}</span>
       <button
         v-if="calib"

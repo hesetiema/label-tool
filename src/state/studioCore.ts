@@ -27,7 +27,8 @@ import type { FrameLoader } from '../adapters/frameLoader'
 export type Layout = 'cloud' | 'split' | 'camera'
 
 /** 左侧工具条当前工具 */
-export type Tool = 'select' | 'pan' | 'draw'
+export type Tool = 'select' | 'pan' | 'draw' | 'cluster' | 'brush'
+export type WorkspacePreset = 'basic' | '4d' | 'vla'
 
 /** 正交视图名，与 CVAT 的 Top / Side / Front 对应 */
 export type OrthoAxis = 'top' | 'side' | 'front'
@@ -141,6 +142,10 @@ export function createStudioCore() {
   const opacity = ref(0.9)
   const outlinedBorders = ref(true)
   const showOrientation = ref(true)
+  const hideGround = ref(false)
+  const edlEnabled = ref(false)
+  const isolateSelected = ref(false)
+  const workspacePreset = ref<WorkspacePreset>('vla')
 
   // ---- 对象锁定 / 隐藏：用新 Set 赋值保证 Vue 能感知 ----
   const hiddenIds = ref<Set<string>>(new Set())
@@ -556,12 +561,24 @@ export function createStudioCore() {
     // 隐藏对象不进入渲染；质检模式下把"待评估版本"一起渲染（id 前缀区分）
     const base = visibleBoxes.value
     const display = showReview.value && reviewBoxes.value.length ? [...base, ...reviewBoxes.value] : base
+    const selBox = isolateSelected.value && primaryId.value ? base.find((b) => b.id === primaryId.value) : null
+    const isolateBounds = selBox
+      ? {
+          cx: selBox.position.x,
+          cy: selBox.position.y,
+          cz: selBox.position.z,
+          radius: Math.max(2.5, Math.hypot(selBox.scale.x, selBox.scale.y, selBox.scale.z) * 1.2),
+        }
+      : null
     viewer.setAppearance({
       colorBy: colorBy.value,
       pointColorBy: pointColorBy.value,
       opacity: opacity.value,
       outlinedBorders: outlinedBorders.value,
       showOrientation: showOrientation.value,
+      hideGround: hideGround.value,
+      edlEnabled: edlEnabled.value,
+      isolateBounds,
     })
     viewer.setBoxes(display, selectedIds.value, primaryId.value, colorOf)
     // 悬停光晕单独一层：它的几何体不随框重建，框被拖动时要跟着挪
@@ -835,6 +852,10 @@ export function createStudioCore() {
     opacity,
     outlinedBorders,
     showOrientation,
+    hideGround,
+    edlEnabled,
+    isolateSelected,
+    workspacePreset,
     hiddenIds,
     lockedIds,
     categories,

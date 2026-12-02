@@ -21,6 +21,7 @@ import type { CameraPose, CameraTrajectory } from '../core/camera/cameraTrajecto
 import { boxToVertices } from '../core/geometry/box'
 import { labelsToColors, semanticClassesOf } from '../core/semantics'
 import { cloudColorsFor } from '../core/geometry/colorize'
+import { segmentGround } from '../core/geometry/ground'
 
 export interface AppearanceOptions {
   colorBy: 'label' | 'instance'
@@ -29,6 +30,12 @@ export interface AppearanceOptions {
   opacity: number
   outlinedBorders: boolean
   showOrientation: boolean
+  /** 隐藏地面点云（RANSAC 平面分割） */
+  hideGround?: boolean
+  /** 深度增强着色（EDL 风格） */
+  edlEnabled?: boolean
+  /** 局部聚焦/孤立模式：仅渲染指定球形区域内的点云 */
+  isolateBounds?: { cx: number; cy: number; cz: number; radius: number } | null
 }
 
 interface BoxVisual {
@@ -253,16 +260,90 @@ export class PointCloudViewer {
       ;(this.cloudPoints.material as THREE.Material).dispose()
     }
     this.currentCloud = cloud
-    const colors = this.effectiveColors(cloud)
+    const rawColors = this.effectiveColors(cloud)
+    let positions = cloud.positions
+    let colors = rawColors
+
+    const iso = this.appearance.isolateBounds
+    if (this.appearance.hideGround || iso) {
+      const mask = this.appearance.hideGround ? segmentGround(cloud.positions).mask : null
+      const isoR2 = iso ? iso.radius * iso.radius : Infinity
+      const count = Math.floor(cloud.positions.length / 3)
+      const keepIdx: number[] = []
+      for (let i = 0; i < count; i++) {
+        if (mask && mask[i] === 1) continue
+        if (iso) {
+          const dx = cloud.positions[i * 3] - iso.cx
+          const dy = cloud.positions[i * 3 + 1] - iso.cy
+          const dz = cloud.positions[i * 3 + 2] - iso.cz
+          if (dx * dx + dy * dy + dz * dz > isoR2) continue
+        }
+        keepIdx.push(i)
+      }
+      const nextPos = new Float32Array(keepIdx.length * 3)
+      const nextCol = rawColors ? new Float32Array(keepIdx.length * 3) : undefined
+      for (let w = 0; w < keepIdx.length; w++) {
+        const i = keepIdx[w]
+        nextPos[w * 3] = cloud.positions[i * 3]
+        nextPos[w * 3 + 1] = cloud.positions[i * 3 + 1]
+        nextPos[w * 3 + 2] = cloud.positions[i * 3 + 2]
+        if (nextCol && rawColors) {
+          nextCol[w * 3] = rawColors[i * 3]
+          nextCol[w * 3 + 1] = rawColors[i * 3 + 1]
+          nextCol[w * 3 + 2] = rawColors[i * 3 + 2]
+        }
+      }
+      positions = nextPos
+      colors = nextCol
+    }
+
     const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.BufferAttribute(cloud.positions, 3))
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     if (colors) geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-    const mat = new THREE.PointsMaterial({
-      size: 0.12,
-      color: colors ? 0xffffff : 0xa9c2dd,
-      vertexColors: !!colors,
-      sizeAttenuation: true,
-    })
+
+    const mat: THREE.Material = this.appearance.edlEnabled
+      ? new THREE.ShaderMaterial({
+          uniforms: {
+            uSize: { value: 2.6 },
+            uBaseColor: { value: new THREE.Color(0xa9c2dd) },
+            uHasVertexColor: { value: colors ? 1.0 : 0.0 },
+          },
+          vertexShader: `
+            attribute vec3 color;
+            varying vec3 vColor;
+            varying float vDepth;
+            uniform float uSize;
+            uniform vec3 uBaseColor;
+            uniform float uHasVertexColor;
+            void main() {
+              vColor = mix(uBaseColor, color, uHasVertexColor);
+              vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+              vDepth = -mvPosition.z;
+              gl_PointSize = clamp(uSize * (18.0 / max(1.0, vDepth)), 1.5, 6.5);
+              gl_Position = projectionMatrix * mvPosition;
+            }
+          `,
+          fragmentShader: `
+            varying vec3 vColor;
+            varying float vDepth;
+            void main() {
+              vec2 cxy = 2.0 * gl_PointCoord - 1.0;
+              float r2 = dot(cxy, cxy);
+              if (r2 > 1.0) discard;
+              // EDL 风格球面法线 + 轮廓压暗，增强空间层次感
+              float rim = 1.0 - 0.38 * r2;
+              float depthFade = clamp(1.0 - vDepth / 180.0, 0.45, 1.0);
+              gl_FragColor = vec4(vColor * rim * depthFade, 1.0);
+            }
+          `,
+        })
+      : new THREE.PointsMaterial({
+          size: 0.12,
+          color: colors ? 0xffffff : 0xa9c2dd,
+          vertexColors: !!colors,
+          sizeAttenuation: true,
+        })
+
     this.cloudPoints = new THREE.Points(geo, mat)
     this.cloudPoints.userData.isCloud = true
     this.scene.add(this.cloudPoints)
@@ -275,13 +356,21 @@ export class PointCloudViewer {
       opts.opacity !== this.appearance.opacity ||
       opts.outlinedBorders !== this.appearance.outlinedBorders ||
       opts.showOrientation !== this.appearance.showOrientation
-    const pointColorChanged = opts.pointColorBy !== this.appearance.pointColorBy
+    const isoChanged =
+      (opts.isolateBounds?.cx ?? null) !== (this.appearance.isolateBounds?.cx ?? null) ||
+      (opts.isolateBounds?.cy ?? null) !== (this.appearance.isolateBounds?.cy ?? null) ||
+      (opts.isolateBounds?.radius ?? null) !== (this.appearance.isolateBounds?.radius ?? null)
+    const pointCloudChanged =
+      opts.pointColorBy !== this.appearance.pointColorBy ||
+      !!opts.hideGround !== !!this.appearance.hideGround ||
+      !!opts.edlEnabled !== !!this.appearance.edlEnabled ||
+      isoChanged
     this.appearance = { ...opts }
     if (changed) {
       // 外观变了：让签名失效，下一轮 setBoxes 重建材质
       for (const v of this.boxVisuals.values()) v.sig = ''
     }
-    if (pointColorChanged && this.currentCloud) this.setPointCloud(this.currentCloud)
+    if (pointCloudChanged && this.currentCloud) this.setPointCloud(this.currentCloud)
   }
 
   private makeLabelSprite(box: RenderBox, color: number): THREE.Sprite {

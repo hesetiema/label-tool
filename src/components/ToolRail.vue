@@ -61,6 +61,22 @@ function toggleOrtho() {
     <button class="rail-btn" :class="{ on: tool === 'draw' }" title="画 3D 框 (N)：在 Top 视图拖拽" @click="pickDraw">
       ▭
     </button>
+    <button
+      class="rail-btn"
+      :class="{ on: tool === 'cluster' }"
+      title="点选聚类生框 (C)：点击 3D 点云簇一键拟合 3D 框"
+      @click="tool = 'cluster'"
+    >
+      ✦
+    </button>
+    <button
+      class="rail-btn"
+      :class="{ on: tool === 'brush' }"
+      title="3D 语义画刷 (B)：涂抹修改逐点语义标签"
+      @click="tool = 'brush'"
+    >
+      ✎
+    </button>
 
     <div class="rail-sep"></div>
 
