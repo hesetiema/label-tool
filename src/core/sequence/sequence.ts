@@ -173,7 +173,12 @@ export function propagateBox(
 
     if (strategy === 'replace') {
       const idx = frame.boxes.indexOf(box)
-      frame.boxes[idx] = { ...editedBox } // 保留 id，整框替换
+      frame.boxes[idx] = {
+        ...editedBox,
+        position: { ...editedBox.position },
+        scale: { ...editedBox.scale },
+        attributes: editedBox.attributes ? { ...editedBox.attributes } : undefined,
+      } // 保留 id，整框深拷贝替换，避免跨帧共享 position/scale/attributes 引用
     } else {
       box.position.x += dx
       box.position.y += dy

@@ -237,10 +237,11 @@ export function parsePLY(buffer: ArrayBuffer): PointCloud {
   const stride = recordStride(vertex)
   let count = vertex.count
   if (encoding === 'binary_little_endian') {
-    if (stride > 0) count = Math.min(count, Math.floor(dataBytes / stride))
+    if (stride <= 0) throw new Error('PLY 的 vertex 段含 list 属性，暂不支持')
+    count = Math.min(count, Math.floor(dataBytes / stride))
   } else {
-    // ascii 一个 token 至少 2 字节，按属性数估上界
-    count = Math.min(count, Math.floor(dataBytes / Math.max(1, 2 * vertex.props.length)))
+    // ascii 最后一个 token 不需要尾随分隔符，+1 避免 1 点/紧凑文件误截断
+    count = Math.min(count, Math.floor((dataBytes + 1) / Math.max(1, 2 * vertex.props.length)))
   }
   if (count <= 0) throw new Error('PLY 的 vertex 数据段为空')
 
@@ -251,11 +252,15 @@ export function parsePLY(buffer: ArrayBuffer): PointCloud {
   let w = 0
 
   if (encoding === 'ascii') {
-    const tokens = decoder.decode(bytes.subarray(dataOffset)).split(/\s+/)
+    const body = decoder.decode(bytes.subarray(dataOffset)).trim()
+    const tokens = body ? body.split(/\s+/) : []
     // vertex 之前的 element 也要消耗 token，否则整段错位
     let cursor = 0
     for (let e = 0; e < vertexIndex; e++) {
       const prev = elements[e]
+      if (recordStride(prev) < 0) {
+        throw new Error(`PLY 的 ${prev.name} 段含 list 属性且排在 vertex 之前，暂不支持`)
+      }
       cursor += prev.count * Math.max(1, prev.props.length)
     }
     const perPoint = Math.max(1, vertex.props.length)

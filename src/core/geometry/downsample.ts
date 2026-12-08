@@ -36,6 +36,7 @@ export interface DownsampleResult {
 export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleResult {
   const t0 = performance.now()
   const hasColor = !!cloud.colors
+  const hasIntensity = !!cloud.intensity
   const hasLabel = !!cloud.labels
   const hasInstance = !!cloud.instances
   // key 用整数三元组拼成字符串；值是格内所有点的累加，最后求平均作为代表点
@@ -48,10 +49,11 @@ export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleR
       sr: number
       sg: number
       sb: number
+      si: number
       /** 格内各类别计数，代表点取多数票，避免平均出一个不存在的类别 */
-      labelVotes: Map<number, number>
+      labelVotes?: Map<number, number>
       /** 实例 id → 对应语义 id 的票数，用于选出与胜出语义一致的实例 */
-      instanceVotes: Map<number, Map<number, number>>
+      instanceVotes?: Map<number, Map<number, number>>
       n: number
     }
   >()
@@ -63,7 +65,18 @@ export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleR
     const key = `${Math.floor(x / voxelSize)},${Math.floor(y / voxelSize)},${Math.floor(z / voxelSize)}`
     let b = buckets.get(key)
     if (!b) {
-      b = { sx: 0, sy: 0, sz: 0, sr: 0, sg: 0, sb: 0, labelVotes: new Map(), instanceVotes: new Map(), n: 0 }
+      b = {
+        sx: 0,
+        sy: 0,
+        sz: 0,
+        sr: 0,
+        sg: 0,
+        sb: 0,
+        si: 0,
+        labelVotes: hasLabel ? new Map() : undefined,
+        instanceVotes: hasInstance ? new Map() : undefined,
+        n: 0,
+      }
       buckets.set(key, b)
     }
     b.sx += x
@@ -75,13 +88,16 @@ export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleR
       b.sg += cloud.colors[i * 3 + 1]
       b.sb += cloud.colors[i * 3 + 2]
     }
-    if (hasLabel && cloud.labels) {
+    if (hasIntensity && cloud.intensity) {
+      b.si += cloud.intensity[i]
+    }
+    if (hasLabel && cloud.labels && b.labelVotes) {
       const id = cloud.labels[i]
       b.labelVotes.set(id, (b.labelVotes.get(id) ?? 0) + 1)
     }
-    if (hasInstance && cloud.instances && cloud.labels) {
+    if (hasInstance && cloud.instances && b.instanceVotes) {
       const inst = cloud.instances[i]
-      const sem = cloud.labels[i]
+      const sem = cloud.labels ? cloud.labels[i] : 0
       let bySem = b.instanceVotes.get(inst)
       if (!bySem) {
         bySem = new Map()
@@ -94,7 +110,12 @@ export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleR
   const count = buckets.size
   const positions = new Float32Array(count * 3)
   const colors = hasColor ? new Float32Array(count * 3) : undefined
-  const labels = hasLabel ? new Uint16Array(count) : undefined
+  const intensity = hasIntensity ? new Float32Array(count) : undefined
+  const labels = hasLabel
+    ? cloud.labels instanceof Uint32Array
+      ? new Uint32Array(count)
+      : new Uint16Array(count)
+    : undefined
   const instances = hasInstance ? new Uint16Array(count) : undefined
   let j = 0
   for (const b of buckets.values()) {
@@ -106,9 +127,12 @@ export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleR
       colors[j * 3 + 1] = b.sg / b.n
       colors[j * 3 + 2] = b.sb / b.n
     }
-    if (labels) {
-      let bestId = 0,
-        bestVotes = -1
+    if (intensity) {
+      intensity[j] = b.si / b.n
+    }
+    let bestId = 0
+    if (labels && b.labelVotes) {
+      let bestVotes = -1
       for (const [id, votes] of b.labelVotes) {
         if (votes > bestVotes) {
           bestVotes = votes
@@ -116,26 +140,26 @@ export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleR
         }
       }
       labels[j] = bestId
-      // 实例取票数最多的那个，但排除与胜出语义不一致的实例——
-      // 否则一辆车的点可能挂上行人的实例 id，跨帧轨迹就串了。
-      if (instances && b.instanceVotes.size) {
-        let bestInst = 0,
-          bestInstVotes = -1
-        for (const [inst, bySem] of b.instanceVotes) {
-          const votes = bySem.get(bestId) ?? 0
-          if (votes > bestInstVotes) {
-            bestInstVotes = votes
-            bestInst = inst
-          }
+    }
+    // 实例取票数最多的那个，有语义时排除与胜出语义不一致的实例——
+    // 否则一辆车的点可能挂上行人的实例 id，跨帧轨迹就串了。
+    if (instances && b.instanceVotes && b.instanceVotes.size) {
+      let bestInst = 0,
+        bestInstVotes = -1
+      for (const [inst, bySem] of b.instanceVotes) {
+        const votes = bySem.get(bestId) ?? 0
+        if (votes > bestInstVotes) {
+          bestInstVotes = votes
+          bestInst = inst
         }
-        instances[j] = bestInstVotes > 0 ? bestInst : 0
       }
+      instances[j] = bestInstVotes > 0 ? bestInst : 0
     }
     j++
   }
 
   return {
-    cloud: { positions, count, colors, labels, instances, semanticClasses: cloud.semanticClasses },
+    cloud: { positions, count, colors, intensity, labels, instances, semanticClasses: cloud.semanticClasses },
     elapsedMs: performance.now() - t0,
     inputCount: cloud.count,
     outputCount: count,
@@ -168,7 +192,12 @@ export function distanceLod(
   const count = kept.length
   const positions = new Float32Array(count * 3)
   const colors = cloud.colors ? new Float32Array(count * 3) : undefined
-  const labels = cloud.labels ? new Uint16Array(count) : undefined
+  const intensity = cloud.intensity ? new Float32Array(count) : undefined
+  const labels = cloud.labels
+    ? cloud.labels instanceof Uint32Array
+      ? new Uint32Array(count)
+      : new Uint16Array(count)
+    : undefined
   const instances = cloud.instances ? new Uint16Array(count) : undefined
   for (let j = 0; j < count; j++) {
     const i = kept[j]
@@ -180,12 +209,13 @@ export function distanceLod(
       colors[j * 3 + 1] = cloud.colors[i * 3 + 1]
       colors[j * 3 + 2] = cloud.colors[i * 3 + 2]
     }
+    if (intensity && cloud.intensity) intensity[j] = cloud.intensity[i]
     if (labels && cloud.labels) labels[j] = cloud.labels[i]
     if (instances && cloud.instances) instances[j] = cloud.instances[i]
   }
 
   return {
-    cloud: { positions, count, colors, labels, instances, semanticClasses: cloud.semanticClasses },
+    cloud: { positions, count, colors, intensity, labels, instances, semanticClasses: cloud.semanticClasses },
     elapsedMs: performance.now() - t0,
     inputCount: cloud.count,
     outputCount: count,

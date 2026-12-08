@@ -17,8 +17,11 @@ export function mapName(raw: string, builtin: Record<string, string>, user?: Rec
   return raw
 }
 
-/** 严格数字解析：空串 / 非法值抛错，避免静默变成 0 让框跑到原点 */
+/** 严格数字解析：空串 / null / 布尔 / 非法值抛错，避免静默变成 0 让框跑到原点 */
 export function parseNumber(v: unknown, field: string): number {
+  if (v === null || v === undefined || typeof v === 'boolean' || (typeof v === 'string' && v.trim() === '')) {
+    throw new Error(`字段 ${field} 不是有效数字：${String(v)}`)
+  }
   const n = Number(v)
   if (!Number.isFinite(n)) throw new Error(`字段 ${field} 不是有效数字：${String(v)}`)
   return n

@@ -213,11 +213,17 @@ export function sampleTrajectoryInfo(traj: CameraTrajectory, time: number): Traj
   const total = trajectoryDuration(traj)
   const t = traj.options.loop && total > 0 ? ((time % total) + total) % total : clamp(time, 0, total)
 
+  const applyRoll = (p: CameraPose): CameraPose => {
+    const out = clonePose(p)
+    if (!traj.options.allowRoll) out.roll = 0
+    return out
+  }
+
   let cursor = 0
   for (let i = 0; i < f.length; i++) {
     const hold = Math.max(0, f[i].hold)
     if (t < cursor + hold || (hold === 0 && t === cursor)) {
-      return { pose: clonePose(f[i].pose), keyframeIndex: i, segment: -1, localT: 0 }
+      return { pose: applyRoll(f[i].pose), keyframeIndex: i, segment: -1, localT: 0 }
     }
     cursor += hold
 
@@ -226,8 +232,8 @@ export function sampleTrajectoryInfo(traj: CameraTrajectory, time: number): Traj
     const trans = Math.max(0, f[nextIdx].transition)
     if (trans > 0 && t < cursor + trans) {
       const localT = (t - cursor) / trans
-      const prev = f[Math.max(0, i - 1)]
-      const next = f[Math.min(f.length - 1, nextIdx + 1)]
+      const prev = traj.options.loop ? f[(i - 1 + f.length) % f.length] : f[Math.max(0, i - 1)]
+      const next = traj.options.loop ? f[(nextIdx + 1) % f.length] : f[Math.min(f.length - 1, nextIdx + 1)]
       return {
         pose: mixPose(f[i].pose, f[nextIdx].pose, prev.pose, next.pose, localT, traj),
         keyframeIndex: localT < 0.5 ? i : nextIdx,
@@ -237,7 +243,7 @@ export function sampleTrajectoryInfo(traj: CameraTrajectory, time: number): Traj
     }
     cursor += trans
   }
-  return { pose: clonePose(f[f.length - 1].pose), keyframeIndex: f.length - 1, segment: -1, localT: 0 }
+  return { pose: applyRoll(f[f.length - 1].pose), keyframeIndex: f.length - 1, segment: -1, localT: 0 }
 }
 
 /** 只要位姿时用这个简版 */

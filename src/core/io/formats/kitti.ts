@@ -232,14 +232,21 @@ export const dairAdapter: FormatAdapter = {
         skippedAdd(skipped, '缺少 3D 框字段')
         continue
       }
-      const [L, W, H] = hwlToLwh(f.h, f.w, f.l)
+      const h = parseNumber(f.h, '3d_dimensions.h')
+      const w = parseNumber(f.w, '3d_dimensions.w')
+      const l = parseNumber(f.l, '3d_dimensions.l')
+      const x = parseNumber(f.x, '3d_location.x')
+      const y = parseNumber(f.y, '3d_location.y')
+      const z = parseNumber(f.z, '3d_location.z')
+      const rot = f.rotation !== undefined ? parseNumber(f.rotation, 'rotation') : 0
+      const [L, W, H] = hwlToLwh(h, w, l)
       boxes.push({
         id: String(++id),
         label,
-        position: { x: f.x, y: f.y, z: f.z },
+        position: { x, y, z },
         scale: { x: L, y: W, z: H },
         // rotation 在 LiDAR 系、从 +y 起算；转内部 yaw 要减 π/2
-        yaw: dairRotationToYaw(f.rotation ?? 0, options?.flipYaw),
+        yaw: dairRotationToYaw(rot, options?.flipYaw),
         attributes: {
           truncated: item.truncated_state ?? 0,
           occluded: item.occluded_state ?? 0,

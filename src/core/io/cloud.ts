@@ -50,10 +50,11 @@ export function looksLikePcd(bytes: Uint8Array): boolean {
   return /^FIELDS\s/im.test(head) && /^DATA\s/im.test(head)
 }
 
-/** 判断这是不是 PLY：开头必须是 `ply` 这个魔数（后跟换行） */
+/** 判断这是不是 PLY：开头必须是 `ply` 这个魔数（后跟 LF 或 CRLF 换行） */
 export function looksLikePly(bytes: Uint8Array): boolean {
   if (bytes.length < 4) return false
-  return bytes[0] === 0x70 && bytes[1] === 0x6c && bytes[2] === 0x79 && bytes[3] === 0x0a
+  if (bytes[0] !== 0x70 || bytes[1] !== 0x6c || bytes[2] !== 0x79) return false
+  return bytes[3] === 0x0a || (bytes.length >= 5 && bytes[3] === 0x0d && bytes[4] === 0x0a)
 }
 
 /**

@@ -55,6 +55,7 @@ export interface DraftPointer {
 export interface StoredCloud {
   positions: Float32Array
   colors?: Float32Array
+  intensity?: Float32Array
   labels?: SemanticLabels
   instances?: InstanceIds
   semanticClasses?: SemanticClass[]
@@ -104,6 +105,7 @@ export function toStoredCloud(cloud: PointCloud): StoredCloud {
   return {
     positions: cloud.positions,
     ...(cloud.colors ? { colors: cloud.colors } : {}),
+    ...(cloud.intensity ? { intensity: cloud.intensity } : {}),
     ...(cloud.labels ? { labels: cloud.labels } : {}),
     ...(cloud.instances ? { instances: cloud.instances } : {}),
     ...(cloud.semanticClasses ? { semanticClasses: cloud.semanticClasses } : {}),
@@ -116,6 +118,7 @@ export function fromStoredCloud(stored: StoredCloud): PointCloud {
     positions: stored.positions,
     count: stored.count,
     ...(stored.colors ? { colors: stored.colors } : {}),
+    ...(stored.intensity ? { intensity: stored.intensity } : {}),
     ...(stored.labels ? { labels: stored.labels } : {}),
     ...(stored.instances ? { instances: stored.instances } : {}),
     ...(stored.semanticClasses ? { semanticClasses: stored.semanticClasses } : {}),
@@ -231,6 +234,7 @@ export function estimateSnapshotBytes(snapshot: Pick<SessionSnapshot, 'cloud' | 
     bytes +=
       c.positions.byteLength +
       (c.colors?.byteLength ?? 0) +
+      (c.intensity?.byteLength ?? 0) +
       (c.labels?.byteLength ?? 0) +
       (c.instances?.byteLength ?? 0)
   }

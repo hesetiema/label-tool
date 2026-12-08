@@ -255,7 +255,7 @@ export function cohenKappa(matrix: number[][]): number {
     }
     expected += (rowSum / total) * (colSum / total)
   }
-  if (Math.abs(1 - expected) < 1e-9) return 0
+  if (Math.abs(1 - expected) < 1e-9) return Math.abs(po - 1) < 1e-9 ? 1 : 0
   return (po - expected) / (1 - expected)
 }
 
@@ -273,9 +273,11 @@ export function categoryConfusion(matched: MatchPair[], labels: string[]): numbe
 
 /** 角度最短弧差值（与 sequence.ts 的 lerpAngle 同一套逻辑） */
 function angleDiff(a: number, b: number): number {
-  let d = a - b
-  while (d > Math.PI) d -= 2 * Math.PI
-  while (d < -Math.PI) d += 2 * Math.PI
+  const raw = a - b
+  if (!Number.isFinite(raw)) return 0
+  const tau = 2 * Math.PI
+  let d = ((raw + Math.PI) % tau + tau) % tau - Math.PI
+  if (d < -Math.PI) d += tau
   return Math.abs(d)
 }
 

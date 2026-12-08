@@ -193,7 +193,7 @@ export function parsePCD(buffer: ArrayBuffer): PointCloud {
   const maxRows =
     header.encoding === 'binary'
       ? Math.floor(dataBytes / Math.max(1, pointStep))
-      : Math.floor(dataBytes / Math.max(1, 2 * stride))
+      : Math.floor((dataBytes + 1) / Math.max(1, 2 * stride))
   const points = Math.min(declaredPoints, Math.max(0, maxRows))
   if (points === 0) throw new Error('PCD 数据段为空或与声明的点数不符')
 
@@ -222,8 +222,8 @@ export function parsePCD(buffer: ArrayBuffer): PointCloud {
 
   if (header.encoding === 'ascii') {
     // ---- ASCII：按空白切分，每个点 stride 个 token（stride = sum(COUNT)）----
-    const body = decoder.decode(bytes.subarray(dataOffset))
-    const tokens = body.split(/\s+/)
+    const body = decoder.decode(bytes.subarray(dataOffset)).trim()
+    const tokens = body ? body.split(/\s+/) : []
     const usable = Math.min(points, Math.floor(tokens.length / Math.max(1, stride)))
     for (let i = 0; i < usable; i++) {
       const base = i * stride

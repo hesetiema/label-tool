@@ -22,10 +22,10 @@
 
 /** 角度归一化到 [-π, π) */
 export function normalizeAngle(a: number): number {
-  let x = a
-  while (x >= Math.PI) x -= Math.PI * 2
-  while (x < -Math.PI) x += Math.PI * 2
-  return x
+  if (!Number.isFinite(a)) return 0
+  const tau = Math.PI * 2
+  const x = ((((a + Math.PI) % tau) + tau) % tau) - Math.PI
+  return x === -Math.PI ? -Math.PI : x
 }
 
 /**

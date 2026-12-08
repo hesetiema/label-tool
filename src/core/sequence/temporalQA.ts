@@ -243,8 +243,8 @@ export function injectTemporalDefects(frames: FrameData[]): FrameData[] {
   setPos('5', 2, 0, -6)
   // 4. 轨迹断裂：id=4 第 2 帧删除（它本来首末帧有、中间帧没有，这里保证首帧也在、第2帧缺失更明显）
   if (out[0]?.boxes.some((b) => b.id === '4')) {
-    out[1].boxes = out[1].boxes.filter((b) => b.id !== '4')
-    out[2].boxes = out[2].boxes.filter((b) => b.id !== '4')
+    if (out[1]) out[1].boxes = out[1].boxes.filter((b) => b.id !== '4')
+    if (out[2]) out[2].boxes = out[2].boxes.filter((b) => b.id !== '4')
   }
 
   return out
