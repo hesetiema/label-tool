@@ -28,6 +28,7 @@ import { studioStore } from './studioStore'
 
 const COLORS_SUFFIX = ':colors'
 const LABELS_SUFFIX = ':labels'
+const INTENSITY_SUFFIX = ':intensity'
 
 /* ------------------------------------------------------------------
  * 使用时间（LRU 判据）
@@ -117,6 +118,7 @@ export async function saveFrameCloud(datasetKey: string, frame: number, cloud: P
   await store.blobs.put(key, toArrayBuffer(cloud.positions))
   if (cloud.colors) await store.blobs.put(`${key}${COLORS_SUFFIX}`, toArrayBuffer(cloud.colors))
   if (cloud.labels) await store.blobs.put(`${key}${LABELS_SUFFIX}`, toArrayBuffer(cloud.labels))
+  if (cloud.intensity) await store.blobs.put(`${key}${INTENSITY_SUFFIX}`, toArrayBuffer(cloud.intensity))
 }
 
 /** 按给定键读一帧；缺 positions 返回 null（部分帧可能只有颜色，视作损坏） */
@@ -127,12 +129,18 @@ async function readCloudAt(
   if (!(await store.blobs.has(key))) return null
   const positions = new Float32Array(await store.blobs.get(key))
   if (!positions.length) return null
-  const out: PointCloud = { positions, count: positions.length / 3 }
+  const count = positions.length / 3
+  const out: PointCloud = { positions, count }
   if (await store.blobs.has(`${key}${COLORS_SUFFIX}`)) {
     out.colors = new Float32Array(await store.blobs.get(`${key}${COLORS_SUFFIX}`))
   }
   if (await store.blobs.has(`${key}${LABELS_SUFFIX}`)) {
-    out.labels = new Uint16Array(await store.blobs.get(`${key}${LABELS_SUFFIX}`))
+    const labelBuf = await store.blobs.get(`${key}${LABELS_SUFFIX}`)
+    // 按字节长度还原 Uint32Array / Uint16Array，避免 32 位语义标签被错误拆成 2 倍长度的 16 位数组
+    out.labels = labelBuf.byteLength === count * 4 ? new Uint32Array(labelBuf) : new Uint16Array(labelBuf)
+  }
+  if (await store.blobs.has(`${key}${INTENSITY_SUFFIX}`)) {
+    out.intensity = new Float32Array(await store.blobs.get(`${key}${INTENSITY_SUFFIX}`))
   }
   return out
 }

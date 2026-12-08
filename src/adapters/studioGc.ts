@@ -117,10 +117,14 @@ export async function runStoreGc(opts: StoreGcOptions = {}): Promise<StoreGcResu
   const store = studioStore()
   if (!store) return null
 
-  const [pointer, docRefs] = await Promise.all([
-    loadDraftPointer().catch(() => null),
-    store.documents.listBlobRefs().catch(() => [] as string[]),
-  ])
+  // 根集合枚举失败时必须中止清扫，绝不能把读错误当成"零引用"从而误删全部存活 Blob
+  let pointer: Awaited<ReturnType<typeof loadDraftPointer>>
+  let docRefs: string[]
+  try {
+    ;[pointer, docRefs] = await Promise.all([loadDraftPointer(), store.documents.listBlobRefs()])
+  } catch {
+    return null
+  }
 
   const ownPayload = new Set(docRefs)
   for (const ref of opts.livePayloadRefs ?? []) ownPayload.add(ref)

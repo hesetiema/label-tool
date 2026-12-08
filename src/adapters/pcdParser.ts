@@ -115,9 +115,9 @@ function ensureWorkers(): Worker[] | null {
     workerUnavailable = true
     return null
   }
+  const pool: Worker[] = []
   try {
     const count = targetWorkerCount()
-    const pool: Worker[] = []
     for (let i = 0; i < count; i++) {
       const worker = new Worker(new URL('../workers/parse.worker.ts', import.meta.url), {
         type: 'module',
@@ -144,6 +144,11 @@ function ensureWorkers(): Worker[] | null {
         }
         pump()
       }
+      worker.onmessageerror = () => {
+        workerUnavailable = true
+        teardownWorkers()
+        failAllPending(new Error('解析 worker 消息反序列化失败'))
+      }
       worker.onerror = (e: ErrorEvent) => {
         // 基建级失败（脚本加载失败 / CSP）：整体降级，避免每次都等一个必然失败的 worker
         workerUnavailable = true
@@ -156,6 +161,7 @@ function ensureWorkers(): Worker[] | null {
     idle = [...pool]
     return workers
   } catch {
+    for (const w of pool) w.terminate()
     workerUnavailable = true
     workers = null
     idle = []

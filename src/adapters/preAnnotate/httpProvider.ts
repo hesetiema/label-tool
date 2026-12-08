@@ -76,6 +76,7 @@ export function createHttpProvider(opts: HttpProviderOptions): PreAnnotationProv
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let buf = ''
+      let completed = false
       try {
         for (;;) {
           if (isAborted(signal)) {
@@ -83,25 +84,36 @@ export function createHttpProvider(opts: HttpProviderOptions): PreAnnotationProv
             throw abortError()
           }
           const { done, value } = await reader.read()
-          if (done) break
-          buf += decoder.decode(value, { stream: true })
-          if (buf.length > maxLine) {
-            await reader.cancel().catch(() => {})
-            throw new Error('推理服务返回了超长行，已中断（协议应为每行一个 JSON）')
+          if (done) {
+            completed = true
+            break
           }
+          buf += decoder.decode(value, { stream: true })
           let idx = buf.indexOf('\n')
           while (idx >= 0) {
+            if (idx > maxLine) {
+              await reader.cancel().catch(() => {})
+              throw new Error('推理服务返回了超长行，已中断（协议应为每行一个 JSON）')
+            }
             const line = buf.slice(0, idx)
             buf = buf.slice(idx + 1)
             const chunk = parseChunkLine(line, model)
             if (chunk) yield chunk
             idx = buf.indexOf('\n')
           }
+          if (buf.length > maxLine) {
+            await reader.cancel().catch(() => {})
+            throw new Error('推理服务返回了超长行，已中断（协议应为每行一个 JSON）')
+          }
         }
         const tail = buf + decoder.decode()
+        if (tail.length > maxLine) {
+          throw new Error('推理服务返回了超长行，已中断（协议应为每行一个 JSON）')
+        }
         const chunk = parseChunkLine(tail, model)
         if (chunk) yield chunk
       } finally {
+        if (!completed) await reader.cancel().catch(() => {})
         reader.releaseLock?.()
       }
     },

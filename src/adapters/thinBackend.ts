@@ -27,7 +27,7 @@ export class ThinBackendAdapter {
   constructor(config: BackendConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '')
     this.token = config.token
-    this.fetcher = config.fetcher ?? fetch
+    this.fetcher = config.fetcher ?? ((input, init) => fetch(input, init))
   }
 
   private headers(): Record<string, string> {

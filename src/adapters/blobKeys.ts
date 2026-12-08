@@ -28,11 +28,12 @@ import { PAYLOAD_PREFIX } from '../domain/store/blobRefs'
 export const ZONE_PAYLOAD = PAYLOAD_PREFIX
 export const ZONE_FRAMES = 'frames/'
 
-export type FrameBlobPart = 'positions' | 'colors' | 'labels'
+export type FrameBlobPart = 'positions' | 'colors' | 'labels' | 'intensity'
 
 const PART_SUFFIX: Record<Exclude<FrameBlobPart, 'positions'>, string> = {
   colors: ':colors',
   labels: ':labels',
+  intensity: ':intensity',
 }
 
 /** 某个数据集帧缓存的键前缀（GC 与批量删除按它切段） */
@@ -68,7 +69,7 @@ export function parseFrameBlobKey(key: string): FrameBlobKeyParts | null {
   if (slash <= 0) return null
   const encoded = rest.slice(0, slash)
   const tail = rest.slice(slash + 1)
-  const match = /^(\d+)(?::(colors|labels))?$/.exec(tail)
+  const match = /^(\d+)(?::(colors|labels|intensity))?$/.exec(tail)
   if (!match) return null
   let datasetKey: string
   try {
@@ -86,7 +87,7 @@ export function parseFrameBlobKey(key: string): FrameBlobKeyParts | null {
 export type BlobZone = 'payload' | 'frames' | 'legacy' | 'unknown'
 
 /** 旧键的形状：`...<#><数字>[:colors|:labels]`。只用于分类，不用于反解数据集 */
-const LEGACY_SHAPE = /#\d+(?::(colors|labels))?$/
+const LEGACY_SHAPE = /#\d+(?::(colors|labels|intensity))?$/
 
 export function classifyBlobKey(key: string): { zone: BlobZone; datasetKey?: string } {
   if (key.startsWith(ZONE_PAYLOAD)) return { zone: 'payload' }

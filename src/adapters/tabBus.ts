@@ -196,12 +196,17 @@ export class TabBus {
   private started = false
 
   private readonly onStorage = (e: StorageEvent) => {
-    if (!this.sampleId || !e.key) return
-    if (e.key !== LEASE_PREFIX + this.sampleId) return
-    // 只有"别人把租约改成了自己"才需要反应；清空（null）说明对方主动释放
+    if (!this.sampleId) return
+    if (e.key !== null && e.key !== LEASE_PREFIX + this.sampleId) return
+    // 只有"别人把租约改成了自己"或租约被清空才需要反应；先清空本地 sampleId 防止心跳误续期
     const rec = this.readLease(this.sampleId)
-    if (rec && rec.tabId !== this.tabId) this.emitLeaseLost('takeover')
-    else if (!rec) this.emitLeaseLost('expired')
+    if (rec && rec.tabId !== this.tabId) {
+      this.sampleId = ''
+      this.emitLeaseLost('takeover')
+    } else if (!rec) {
+      this.sampleId = ''
+      this.emitLeaseLost('expired')
+    }
   }
 
   private readonly onPageHide = () => {
@@ -418,11 +423,16 @@ export class TabBus {
     if (this.claimWaitMs <= 0) return { ok: true, holder: this.tabId, supported: true }
 
     await new Promise<void>((resolve) => setTimeout(resolve, this.claimWaitMs))
+    // 等待期间可能已经切换到其他样本或调用了 release()
+    if (this.sampleId !== sampleId) {
+      const curLease = this.readLease(sampleId)
+      return { ok: false, holder: curLease?.tabId ?? '', supported: true }
+    }
     const settled = this.readLease(sampleId)
-    if (settled && settled.tabId !== this.tabId) {
-      // 被抢了：把本地记录清掉，否则心跳会继续替别人"续期"
+    if (!settled || settled.tabId !== this.tabId) {
+      // 被抢或被清了：把本地记录清掉，否则心跳会继续替别人"续期"
       this.sampleId = ''
-      return { ok: false, holder: settled.tabId, supported: true }
+      return { ok: false, holder: settled?.tabId ?? '', supported: true }
     }
     return { ok: true, holder: this.tabId, supported: true }
   }

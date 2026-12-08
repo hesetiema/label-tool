@@ -77,9 +77,11 @@ export function createFrameLoader(handle: SampleHandle, opts: FrameLoaderOptions
       .frame(frame, { priority })
       .then((payload) => {
         pending.delete(frame)
-        // 解码期间可能已被 dispose：仍然把结果给调用方，但不写缓存
-        if (!disposed) cache.set(keyOf(frame), payload.cloud)
-        opts.onLoad?.(frame, payload.cloud)
+        // 解码期间可能已被 dispose：不再写缓存，也不再触发 onLoad（避免污染新数据集记账）
+        if (!disposed) {
+          cache.set(keyOf(frame), payload.cloud)
+          opts.onLoad?.(frame, payload.cloud)
+        }
         return payload.cloud
       })
       .catch((err) => {

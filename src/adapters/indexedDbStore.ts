@@ -218,7 +218,23 @@ export function createIndexedDbStore(): StudioStore {
   let dbPromise: Promise<IDBDatabase> | null = null
 
   function db(): Promise<IDBDatabase> {
-    if (!dbPromise) dbPromise = openStudioDb()
+    if (!dbPromise) {
+      dbPromise = openStudioDb()
+        .then((conn) => {
+          conn.onversionchange = () => {
+            conn.close()
+            dbPromise = null
+          }
+          conn.onclose = () => {
+            dbPromise = null
+          }
+          return conn
+        })
+        .catch((err) => {
+          dbPromise = null
+          throw err
+        })
+    }
     return dbPromise
   }
 
@@ -267,9 +283,14 @@ export function createIndexedDbStore(): StudioStore {
         tx.abort()
         throw new Error(`文档 ${sampleId} 尚未保存，请先 save() 再写 ${task} 段`)
       }
-      // 任务段可以独立写，但头里没登记的话 load 会漏读它
+      // 任务段可以独立写，但头里没登记的话 load 会漏读它；保留未知的未来任务键
       if (!head.tasks.includes(task)) {
-        head.tasks = ALL_TASKS.filter((t) => t === task || head.tasks.includes(t))
+        const union = new Set<TaskKey>([...head.tasks, task])
+        const ordered: TaskKey[] = ALL_TASKS.filter((t) => union.has(t))
+        for (const t of union) {
+          if (!ordered.includes(t)) ordered.push(t)
+        }
+        head.tasks = ordered
         head.savedAt = Date.now()
         docStore.put(head, sampleId)
       }

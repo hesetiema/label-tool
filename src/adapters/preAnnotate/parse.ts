@@ -47,7 +47,7 @@ export function parsePreObject(raw: unknown): PreObject | null {
     }
   }
   if (!position || !scale) return null
-  if (!(scale.x > 0) || !(scale.y > 0)) return null
+  if (!(scale.x > 0) || !(scale.y > 0) || !(scale.z > 0)) return null
 
   const classId = String(r.classId ?? r.label ?? r.obj_type ?? r.type ?? '')
   if (!classId) return null
