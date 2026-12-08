@@ -133,9 +133,13 @@ export function mergePeerProtection(peers: Iterable<PeerState>): PeerProtection 
     // 没有 datasetKey 的 evictable 毫无意义（不知道能删哪个数据集）
     if (peer.datasetKey && peer.evictable) evictable.add(peer.datasetKey)
     if (peer.sampleId) sampleIds.add(peer.sampleId)
+    let peerCount = 0
     for (const key of peer.protectKeys ?? []) {
-      if (protect.size >= PEER_PROTECT_LIMIT) break
-      if (typeof key === 'string' && key) protect.add(key)
+      if (peerCount >= PEER_PROTECT_LIMIT) break
+      if (typeof key === 'string' && key) {
+        protect.add(key)
+        peerCount++
+      }
     }
   }
 

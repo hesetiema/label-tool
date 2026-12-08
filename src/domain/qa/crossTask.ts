@@ -192,7 +192,10 @@ export function checkCrossTaskFrames(
     if (found.length) {
       framesWithIssues++
       for (const issue of found) {
-        const key = `${issue.code}|${issue.targets[0]?.frame ?? ''}|${issue.targets[0]?.trackId ?? ''}`
+        const targetKey = issue.targets
+          .map((t) => `${t.task ?? ''}:${t.frame ?? ''}:${t.trackId ?? ''}`)
+          .join(',')
+        const key = `${issue.code}|${targetKey}`
         if (seen.has(key)) continue
         seen.add(key)
         issues.push(issue)

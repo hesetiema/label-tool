@@ -138,7 +138,7 @@ function frameListIssues(
 ): QaIssue[] {
   if (!frames?.length) return []
   const out: QaIssue[] = []
-  let prev = -Infinity
+  const seenFrames = new Set<number>()
   for (const entry of frames) {
     if (!Number.isInteger(entry.frame) || entry.frame < doc.range[0] || entry.frame > doc.range[1]) {
       out.push(
@@ -153,7 +153,7 @@ function frameListIssues(
         }),
       )
     }
-    if (entry.frame === prev) {
+    if (seenFrames.has(entry.frame)) {
       out.push(
         makeIssue({
           code: 'TASK_FRAME_DUPLICATE',
@@ -166,7 +166,7 @@ function frameListIssues(
         }),
       )
     }
-    prev = entry.frame
+    seenFrames.add(entry.frame)
   }
   return out
 }

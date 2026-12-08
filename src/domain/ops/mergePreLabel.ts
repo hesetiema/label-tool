@@ -490,7 +490,8 @@ function mergeByClassVote(
     const objects = proposal.objects.filter((o) => o.confidence >= policy.minConfidence)
     result.skipped += proposal.objects.length - objects.length
     if (!objects.length) continue
-    const candidate = findCandidate({ ...proposal, objects }, index, policy)
+    // 投类模式必须允许跨类别匹配既有轨迹，否则默认 classMustMatch=true 会挡掉所有异类候选
+    const candidate = findCandidate({ ...proposal, objects }, index, { ...policy, classMustMatch: false })
     if (!candidate) {
       // 没有对应的既有轨迹：投类模式也要把新目标收下，否则"只改类别"会变成
       // "漏掉所有模型新发现的目标"

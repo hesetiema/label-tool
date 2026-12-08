@@ -26,6 +26,7 @@ export interface VlaJsonRecord {
   hz: number
   instructions: InstructionSegment[]
   channels: ActionChannel[]
+  alignment?: VlaTaskData['alignment']
 }
 
 export interface VlaParseResult {
@@ -123,20 +124,27 @@ export function parseVlaJsonl(text: string, opts: { defaultHz?: number } = {}): 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim()
     if (!line) continue
-    let obj: Record<string, unknown>
+    let parsed: unknown
     try {
-      obj = JSON.parse(line) as Record<string, unknown>
+      parsed = JSON.parse(line)
     } catch {
       warnings.push(`第 ${i + 1} 行不是合法 JSON，已跳过`)
       continue
     }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      warnings.push(`第 ${i + 1} 行不是 JSON 对象，已跳过`)
+      continue
+    }
+    const obj = parsed as Record<string, unknown>
 
     const hzRaw = Number(pick<number>(obj, 'hz', 'fps', 'frame_rate') ?? 0)
     const hz = Number.isFinite(hzRaw) && hzRaw > 0 ? hzRaw : (opts.defaultHz ?? 10)
     if (!(hzRaw > 0)) warnings.push(`第 ${i + 1} 行没有有效 hz，按 ${hz}Hz 处理`)
 
-    const rawIns = pick<unknown[]>(obj, 'instructions', 'segments') ?? []
-    const instructions = rawIns.map((r, k) => toInstruction(r, k)).filter((s): s is InstructionSegment => !!s)
+    const rawIns = pick<unknown>(obj, 'instructions', 'segments')
+    const instructions = Array.isArray(rawIns)
+      ? rawIns.map((r, k) => toInstruction(r, k)).filter((s): s is InstructionSegment => !!s)
+      : []
     if (!instructions.length) warnings.push(`第 ${i + 1} 行没有指令段`)
 
     const rawActions = pick<unknown>(obj, 'actions', 'channels') ?? {}
@@ -159,11 +167,37 @@ export function parseVlaJsonl(text: string, opts: { defaultHz?: number } = {}): 
     // sourceHz 统一回填成文件声明的 hz：外来值不可靠，但"它自称多少 Hz"要留下
     channels = channels.map((c) => ({ ...c, sourceHz: c.sourceHz || hz }))
 
+    const rawAlign = pick<unknown>(obj, 'alignment')
+    let alignment: VlaTaskData['alignment'] | undefined
+    if (Array.isArray(rawAlign)) {
+      const parsedAlign: VlaTaskData['alignment'] = []
+      for (const item of rawAlign) {
+        if (!item || typeof item !== 'object') continue
+        const o = item as Record<string, unknown>
+        const instructionId = pick<string>(o, 'instruction_id', 'instructionId')
+        const range = pick<unknown>(o, 'action_range', 'actionRange')
+        if (
+          typeof instructionId === 'string' &&
+          Array.isArray(range) &&
+          range.length >= 2 &&
+          Number.isFinite(Number(range[0])) &&
+          Number.isFinite(Number(range[1]))
+        ) {
+          parsedAlign.push({
+            instructionId,
+            actionRange: [Math.round(Number(range[0])), Math.round(Number(range[1]))],
+          })
+        }
+      }
+      if (parsedAlign.length) alignment = parsedAlign
+    }
+
     records.push({
       sampleId: typeof obj.sample_id === 'string' ? obj.sample_id : undefined,
       hz,
       instructions,
       channels,
+      ...(alignment ? { alignment } : {}),
     })
   }
 
@@ -186,12 +220,26 @@ export function recordToTask(record: VlaJsonRecord, doc: SampleDocument): VlaTas
     startFrame: move(s.startFrame),
     endFrame: move(s.endFrame),
   }))
+  const alignMap = new Map<string, [number, number]>()
+  for (const a of record.alignment ?? []) {
+    alignMap.set(a.instructionId, [move(a.actionRange[0]), move(a.actionRange[1])])
+  }
   return {
     instructions,
-    channels: record.channels.map((c) => ({ ...c, startFrame: move(c.startFrame) })),
+    channels: record.channels.map((c) => {
+      const shifted = c.startFrame - shift
+      const startFrame = move(c.startFrame)
+      // 若起始帧被夹到 lo，需要同步裁掉前面的样本，避免动作波形相对指令错位
+      const trimHead = shifted < lo ? Math.min(c.values.length, lo - shifted) : 0
+      return {
+        ...c,
+        startFrame,
+        values: trimHead > 0 ? c.values.slice(trimHead) : c.values,
+      }
+    }),
     alignment: instructions.map((s) => ({
       instructionId: s.id,
-      actionRange: [s.startFrame, s.endFrame] as [number, number],
+      actionRange: alignMap.get(s.id) ?? ([s.startFrame, s.endFrame] as [number, number]),
     })),
     hz: record.hz,
     signMap: { ...DEFAULT_VLA_SIGN_MAP },

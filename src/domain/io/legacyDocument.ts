@@ -68,13 +68,18 @@ export function buildDocumentFromFrames(frames: LegacyFrame[], opts: BuildDocume
         byId.set(box.id, track)
         doc.tasks.boxes.tracks.push(track)
       } else {
-        // 关键帧按帧升序；v1 的 frames 顺序不保证与 index 一致，所以每次重排
-        track.keyframes.push({
+        // 关键帧按帧升序且同帧去重（遵守 T1 不变量）；v1 的 frames 顺序不保证与 index 一致
+        const kf = {
           frame: frame.index,
           geometry: toGeometry(box),
-          source: { kind: 'import' },
-        })
-        track.keyframes.sort((a, b) => a.frame - b.frame)
+          source: { kind: 'import' as const },
+        }
+        const dupIdx = track.keyframes.findIndex((k) => k.frame === frame.index)
+        if (dupIdx >= 0) track.keyframes[dupIdx] = kf
+        else {
+          track.keyframes.push(kf)
+          track.keyframes.sort((a, b) => a.frame - b.frame)
+        }
       }
       const visibility = box.visibility as Visibility | undefined
       if (visibility && visibility !== 'visible') {

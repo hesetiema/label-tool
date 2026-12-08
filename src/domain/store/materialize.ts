@@ -213,12 +213,12 @@ export function sampleTrack(track: Track, frame: number, opts: MaterializeOption
   }
   if (prev) {
     const spanFrames = Math.abs(edge.frame - prev.frame) || 1
-    const dir = after ? 1 : -1
     const steps = Math.abs(frame - edge.frame)
-    const vx = ((edge.geometry.position.x - prev.geometry.position.x) / spanFrames) * dir
-    const vy = ((edge.geometry.position.y - prev.geometry.position.y) / spanFrames) * dir
-    const vz = ((edge.geometry.position.z - prev.geometry.position.z) / spanFrames) * dir
-    const vyaw = (lerpAngle(0, edge.geometry.yaw - prev.geometry.yaw, 1) / spanFrames) * dir
+    // edge - prev 在首尾两端都已指向外推方向（尾端 last-(last-1)，首端 first-second），不可再乘 dir
+    const vx = (edge.geometry.position.x - prev.geometry.position.x) / spanFrames
+    const vy = (edge.geometry.position.y - prev.geometry.position.y) / spanFrames
+    const vz = (edge.geometry.position.z - prev.geometry.position.z) / spanFrames
+    const vyaw = lerpAngle(0, edge.geometry.yaw - prev.geometry.yaw, 1) / spanFrames
     geometry = {
       position: {
         x: edge.geometry.position.x + vx * steps,

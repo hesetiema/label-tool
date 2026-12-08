@@ -35,6 +35,41 @@ type SetClassCmd = Extract<CommandData, { type: 'setClass' }>
 type InsertFramesCmd = Extract<CommandData, { type: 'insertFrames' }>
 type BatchCmd = Extract<CommandData, { type: 'batch' }>
 
+/** 纯判定：next 能否合并进 prev（不做任何原地修改，供 batch 预先检查） */
+function canMerge(prev: CommandData, next: CommandData): boolean {
+  if (prev.type !== next.type) return false
+  switch (prev.type) {
+    case 'setKeyframe': {
+      const p = prev as SetKeyframeCmd
+      const n = next as SetKeyframeCmd
+      return p.trackId === n.trackId && p.frame === n.frame
+    }
+    case 'setObservation': {
+      const p = prev as SetObservationCmd
+      const n = next as SetObservationCmd
+      return p.trackId === n.trackId && p.frame === n.frame
+    }
+    case 'setClass': {
+      const p = prev as SetClassCmd
+      const n = next as SetClassCmd
+      return p.trackId === n.trackId
+    }
+    case 'insertFrames': {
+      const p = prev as InsertFramesCmd
+      const n = next as InsertFramesCmd
+      return p.trackId === n.trackId
+    }
+    case 'batch': {
+      const p = prev as BatchCmd
+      const n = next as BatchCmd
+      if (p.commands.length === 0 || p.commands.length !== n.commands.length) return false
+      return p.commands.every((c, i) => canMerge(c, n.commands[i]))
+    }
+    default:
+      return false
+  }
+}
+
 /**
  * 原地把 next 合并进 prev。返回 false 表示"不能合并，请新增一条"。
  *
@@ -42,50 +77,49 @@ type BatchCmd = Extract<CommandData, { type: 'batch' }>
  * 新建/删除/合并/拆分不合并 —— 它们的目标集合不同，硬合并会让撤销语义变得不可解释。
  */
 function mergeInto(prev: CommandData, next: CommandData): boolean {
-  if (prev.type !== next.type) return false
+  if (!canMerge(prev, next)) return false
   switch (prev.type) {
     case 'setKeyframe': {
       const p = prev as SetKeyframeCmd
       const n = next as SetKeyframeCmd
-      if (p.trackId !== n.trackId || p.frame !== n.frame) return false
       p.after = n.after
       return true
     }
     case 'setObservation': {
       const p = prev as SetObservationCmd
       const n = next as SetObservationCmd
-      if (p.trackId !== n.trackId || p.frame !== n.frame) return false
       p.after = n.after
       return true
     }
     case 'setClass': {
       const p = prev as SetClassCmd
       const n = next as SetClassCmd
-      if (p.trackId !== n.trackId) return false
       p.after = n.after
       return true
     }
     case 'insertFrames': {
       const p = prev as InsertFramesCmd
       const n = next as InsertFramesCmd
-      if (p.trackId !== n.trackId) return false
-      // 同帧覆盖：保留最初的 before（虽然 insertFrames 的约定是只插空帧）
-      const frames = new Set(p.entries.map((e) => e.frame))
+      // 同帧覆盖：用最新条目替换，避免 redo 回放到旧几何
+      const byFrame = new Map<number, number>()
+      p.entries.forEach((e, idx) => byFrame.set(e.frame, idx))
       for (const entry of n.entries) {
-        if (!frames.has(entry.frame)) p.entries.push(entry)
+        const idx = byFrame.get(entry.frame)
+        if (idx !== undefined) p.entries[idx] = entry
+        else {
+          byFrame.set(entry.frame, p.entries.length)
+          p.entries.push(entry)
+        }
       }
       return true
     }
     case 'batch': {
       const p = prev as BatchCmd
       const n = next as BatchCmd
-      if (p.commands.length !== n.commands.length) return false
-      let mergedAny = false
       for (let i = 0; i < p.commands.length; i++) {
-        if (mergeInto(p.commands[i], n.commands[i])) mergedAny = true
-        else return false
+        mergeInto(p.commands[i], n.commands[i])
       }
-      return mergedAny
+      return true
     }
     default:
       return false

@@ -133,13 +133,14 @@ export function generateVlaDemo(opts: VlaDemoOptions): VlaTaskData {
   const errors = new Set(opts.errors ?? [])
   const rng = mulberry32(opts.seed ?? 20261125)
 
+  const segs = n < SEGS.length ? SEGS.slice(0, Math.max(1, n)) : SEGS
   const spans = tile(
     a,
     b,
-    SEGS.map((s) => s.weight),
+    segs.map((s) => s.weight),
   )
 
-  const instructions: InstructionSegment[] = SEGS.map((spec, i) => ({
+  const instructions: InstructionSegment[] = segs.map((spec, i) => ({
     id: `ins-${i + 1}`,
     // seed 只影响文本里的"语气词"，不影响任何规则判定；
     // 加它是为了让"换种子"能被看出是换了一份数据，而不是完全一样
@@ -153,24 +154,24 @@ export function generateVlaDemo(opts: VlaDemoOptions): VlaTaskData {
   }))
 
   /* ---- 注入 1/2：区间空档与重叠（改指令区间，不动通道）---- */
-  if (errors.has('gap')) {
+  if (errors.has('gap') && instructions[2]) {
     // 把第 3 段的起点往后推 4 帧，制造一段无指令覆盖的真空
     const seg = instructions[2]
     seg.startFrame = Math.min(seg.endFrame, seg.startFrame + 4)
   }
-  if (errors.has('overlap')) {
+  if (errors.has('overlap') && instructions[1] && instructions[2]) {
     // 第 2 段越界压到第 3 段开头 2 帧：只改终点，不动第 3 段起点，
     // 这样"重叠"是真重叠，不会顺手制造一个空档
     const seg = instructions[1]
     seg.endFrame = Math.min(instructions[2].endFrame, seg.endFrame + 2)
   }
-  if (errors.has('textEmpty')) {
-    instructions[4].text = '…'
+  if (errors.has('textEmpty') && instructions.length) {
+    instructions[instructions.length - 1].text = '…'
   }
 
   /* ---- 通道 ---- */
   const steer = new Array<number>(n).fill(0)
-  SEGS.forEach((spec, i) => {
+  segs.forEach((spec, i) => {
     if (!spec.amp) return
     const [s, e] = spans[i]
     const len = e - s + 1

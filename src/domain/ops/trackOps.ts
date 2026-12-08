@@ -18,7 +18,7 @@ import { angleDelta, cloneGeometry } from '../model/geometry'
 import type { Command, CommandData, InsertedFrame } from '../model/command'
 import { makeCommand } from '../model/command'
 import type { Track } from '../model/track'
-import { cloneTrack, findKeyframeIndex, touchLifecycle } from '../model/track'
+import { cloneTrack, touchLifecycle } from '../model/track'
 import type { TrackId } from '../model/ids'
 import {
   DEFAULT_INTERPOLATE_OPTIONS,
@@ -201,16 +201,18 @@ export function buildCopyToFramesCommand(trackId: TrackId, frames: number[], geo
 export function buildMergeCommand(keep: Track, absorbed: Track[]): Command | null {
   if (!absorbed.length) return null
   const merged = cloneTrack(keep)
+  const existingFrames = new Set(merged.keyframes.map((k) => k.frame))
   for (const other of absorbed) {
     for (const kf of other.keyframes) {
-      if (findKeyframeIndex(merged, kf.frame) >= 0) continue
+      if (existingFrames.has(kf.frame)) continue
+      existingFrames.add(kf.frame)
       merged.keyframes.push({
         frame: kf.frame,
         geometry: cloneGeometry(kf.geometry),
         source: { ...kf.source },
+        ...(kf.locked !== undefined ? { locked: kf.locked } : {}),
       })
     }
-    merged.keyframes.sort((a, b) => a.frame - b.frame)
     for (const [frame, state] of other.states) {
       if (!merged.states.has(frame)) merged.states.set(frame, { ...state, source: { ...state.source } })
     }
@@ -218,6 +220,7 @@ export function buildMergeCommand(keep: Track, absorbed: Track[]): Command | nul
     merged.lifecycle.last = Math.max(merged.lifecycle.last, other.lifecycle.last)
     merged.attributes = { ...other.attributes, ...merged.attributes }
   }
+  merged.keyframes.sort((a, b) => a.frame - b.frame)
   touchLifecycle(merged)
 
   return makeCommand(
@@ -246,8 +249,13 @@ export function buildSplitCommand(track: Track, atFrame: number, newId: TrackId)
     frame: k.frame,
     geometry: cloneGeometry(k.geometry),
     source: { ...k.source },
+    ...(k.locked !== undefined ? { locked: k.locked } : {}),
   }))
-  left.states = new Map([...track.states].filter(([f]) => f < atFrame))
+  left.states = new Map(
+    [...track.states]
+      .filter(([f]) => f < atFrame)
+      .map(([f, s]) => [f, { ...s, source: { ...s.source } }]),
+  )
   touchLifecycle(left)
 
   const right: Track = {
@@ -257,8 +265,13 @@ export function buildSplitCommand(track: Track, atFrame: number, newId: TrackId)
       frame: k.frame,
       geometry: cloneGeometry(k.geometry),
       source: { ...k.source },
+      ...(k.locked !== undefined ? { locked: k.locked } : {}),
     })),
-    states: new Map([...track.states].filter(([f]) => f >= atFrame)),
+    states: new Map(
+      [...track.states]
+        .filter(([f]) => f >= atFrame)
+        .map(([f, s]) => [f, { ...s, source: { ...s.source } }]),
+    ),
   }
   touchLifecycle(right)
 

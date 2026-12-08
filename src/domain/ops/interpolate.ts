@@ -120,14 +120,14 @@ export function extrapolateEdge(track: Track, frame: number): BoxGeometry | null
 
   const span = Math.abs(edge.frame - neighbor.frame) || 1
   const steps = Math.abs(frame - edge.frame)
-  const dir = after ? 1 : -1
+  // edge - neighbor 在首尾两端都已指向外推方向
   geometry.position.x =
-    edge.geometry.position.x + ((edge.geometry.position.x - neighbor.geometry.position.x) / span) * dir * steps
+    edge.geometry.position.x + ((edge.geometry.position.x - neighbor.geometry.position.x) / span) * steps
   geometry.position.y =
-    edge.geometry.position.y + ((edge.geometry.position.y - neighbor.geometry.position.y) / span) * dir * steps
+    edge.geometry.position.y + ((edge.geometry.position.y - neighbor.geometry.position.y) / span) * steps
   geometry.position.z =
-    edge.geometry.position.z + ((edge.geometry.position.z - neighbor.geometry.position.z) / span) * dir * steps
-  geometry.yaw = edge.geometry.yaw + (angleDelta(neighbor.geometry.yaw, edge.geometry.yaw) / span) * dir * steps
+    edge.geometry.position.z + ((edge.geometry.position.z - neighbor.geometry.position.z) / span) * steps
+  geometry.yaw = edge.geometry.yaw + (angleDelta(neighbor.geometry.yaw, edge.geometry.yaw) / span) * steps
   return geometry
 }
 

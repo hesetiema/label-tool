@@ -24,7 +24,7 @@ import { makeCommand } from '../model/command'
 import type { BoxGeometry } from '../model/geometry'
 import { geometryEquals, toGeometry } from '../model/geometry'
 import type { ObservationState, Track, Visibility } from '../model/track'
-import { cloneTrack, createTrackRecord } from '../model/track'
+import { cloneTrack, createTrackRecord, getKeyframe } from '../model/track'
 import type { TrackId } from '../model/ids'
 import type { Box3DView } from './materialize'
 
@@ -92,11 +92,13 @@ export class EditSession {
       // ---- 几何 ----
       const geoBefore: BoxGeometry = toGeometry(before)
       if (!geometryEquals(geoBefore, view)) {
+        const track = this.target.getTrack(view.id)
+        const existingKf = track ? getKeyframe(track, this.frame) : null
         children.push({
           type: 'setKeyframe',
           trackId: view.id,
           frame: this.frame,
-          before: geoBefore,
+          before: existingKf ? geoBefore : null,
           after: toGeometry(view),
         })
       }

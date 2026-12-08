@@ -100,7 +100,6 @@ function setKeyframeGeometry(
   }
   upsertKeyframe(track, { frame, geometry: cloneGeometry(geometry), source: { ...source } })
   if (state) track.states.set(frame, { ...state, source: { ...state.source } })
-  else track.states.delete(frame)
   touchLifecycle(track)
 }
 
