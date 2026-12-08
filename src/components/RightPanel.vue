@@ -4,7 +4,7 @@
  * 对象页 = 列表 + 选中详情 + 外观；标签页 = 类别配置；
  * 「更多」把时序、质检、运镜、性能这些低频但重要的能力折叠收纳，主流程保持干净。
  */
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { StudioKey } from '../state/studioContext'
 import { semanticStats } from '../core/semantics'
 import ObjectPanel from './panels/ObjectPanel.vue'
@@ -43,6 +43,15 @@ const hex = (color: number) => '#' + color.toString(16).padStart(6, '0')
 
 type Tab = 'objects' | 'labels' | 'tasks' | 'vla' | 'more'
 const tab = ref<Tab>('objects')
+
+// 切换工作台预设时，若当前标签页在新预设下被隐藏，自动切回「对象」页
+watch(workspacePreset, (preset) => {
+  if ((tab.value === 'tasks' || tab.value === 'vla') && preset !== 'vla') {
+    tab.value = 'objects'
+  } else if (tab.value === 'more' && preset === 'basic') {
+    tab.value = 'objects'
+  }
+})
 </script>
 
 <template>

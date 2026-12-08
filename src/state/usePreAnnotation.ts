@@ -216,6 +216,12 @@ export function usePreAnnotation(deps: PreAnnotationDeps) {
     activeProvider = null
     progress.value = 1
 
+    // 推理期间若用户切换了数据集，丢弃旧样本结果，避免合并到新样本里
+    if (deps.doc() !== doc) {
+      deps.say('样本已切换，本次预标注结果已丢弃')
+      return
+    }
+
     const proposals = linkProposals(objects, { classMustMatch: policy.value.classMustMatch })
     const plan = buildMergeCommand(doc, proposals, policy.value, (used) => deps.nextTrackId(used))
     if (plan.command) deps.applyEdit(plan.command)
@@ -420,7 +426,7 @@ export function usePreAnnotation(deps: PreAnnotationDeps) {
     activeProviderId: () => activeProvider?.id ?? '',
     openReview,
     closeReview,
-    refresh,
+    refreshReview: refresh,
     runMock,
     runHttp,
     importFile,

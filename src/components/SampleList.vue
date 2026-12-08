@@ -23,7 +23,7 @@ const {
   busyId,
   summary,
   closeList,
-  refresh,
+  refreshLibrary,
   requestRemove,
   cancelRemove,
   confirmRemove,
@@ -43,7 +43,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
 </script>
 
 <template>
-  <div v-if="open" class="modal-mask" @click.self="closeList">
+  <div v-if="open" class="modal-mask" data-modal @click.self="closeList">
     <div class="modal lib-modal">
       <header class="modal-head">
         <h3>
@@ -54,7 +54,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
             {{ formatBytes(usage.used) }} / {{ formatBytes(usage.quota) }}
           </span>
           <span v-else-if="usage" class="lib-usage">{{ formatBytes(usage.used) }}</span>
-          <button class="mini-icon" title="重新读取" @click="refresh">⟳</button>
+          <button class="mini-icon" title="重新读取" @click="refreshLibrary">⟳</button>
           <button class="mini-icon" @click="closeList">✕</button>
         </div>
       </header>

@@ -25,7 +25,7 @@ const {
   lastModel,
   lastError,
   closeReview,
-  refresh,
+  refreshReview,
   selectRow,
   nextPending,
   firstPending,
@@ -59,7 +59,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div v-if="reviewOpen" class="modal-mask" @click.self="closeReview">
+  <div v-if="reviewOpen" class="modal-mask" data-modal @click.self="closeReview">
     <div class="modal rv-modal">
       <header class="modal-head">
         <h3>
@@ -69,7 +69,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </h3>
         <div class="lib-head-right">
           <span v-if="lastModel" class="rv-model" :title="lastModel">{{ lastModel }}</span>
-          <button class="mini-icon" title="重新读取" @click="refresh">⟳</button>
+          <button class="mini-icon" title="重新读取" @click="refreshReview">⟳</button>
           <button class="mini-icon" @click="closeReview">✕</button>
         </div>
       </header>

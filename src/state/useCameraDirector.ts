@@ -227,11 +227,10 @@ export function useCameraDirector(core: StudioCore) {
             : total
         applyCameraAtTime(endT)
         cameraElapsed.value = total
-        isCameraPlaying.value = false
         opts.onDone?.()
-        if (opts.oneShot) return
-        if (!cameraTrajectory.value.options.loop) {
-          statusText.value = `运镜播放结束 · ${total.toFixed(1)}s`
+        if (opts.oneShot || !cameraTrajectory.value.options.loop) {
+          isCameraPlaying.value = false
+          if (!opts.oneShot) statusText.value = `运镜播放结束 · ${total.toFixed(1)}s`
           return
         }
         next = 0
@@ -301,7 +300,8 @@ export function useCameraDirector(core: StudioCore) {
       statusText.value = '当前浏览器不支持 canvas.captureStream / MediaRecorder，请使用 Chrome 或 Edge'
       return
     }
-    const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) =>
+    const preferred = recordCodec.value ? [`video/webm;codecs=${recordCodec.value}`] : []
+    const mime = [...preferred, 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) =>
       MediaRecorder.isTypeSupported(m),
     )
     if (!mime) {

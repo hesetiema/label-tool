@@ -207,7 +207,7 @@ export function useLibrary(deps: LibraryDeps) {
     summary,
     openList,
     closeList,
-    refresh,
+    refreshLibrary: refresh,
     requestRemove,
     cancelRemove,
     confirmRemove,

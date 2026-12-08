@@ -130,7 +130,10 @@ export function useTasks(core: StudioCore, deps: TaskDeps) {
    * 让"当前帧"的占据层与统计跟上文档。
    * 只在"显示占据"打开时读 blob：关着的时候读进来纯属浪费。
    */
+  let occLoadSeq = 0
+
   async function refreshCurrentOcc(): Promise<void> {
+    const seq = ++occLoadSeq
     const blobs = deps.blobs()
     const spec = occSpec.value ?? occTask.value?.spec ?? null
     const frame = currentFrameNumber()
@@ -158,11 +161,14 @@ export function useTasks(core: StudioCore, deps: TaskDeps) {
         occCache.set(frame, occ)
         occLoaded.value = occCache.size
       } catch (err) {
+        if (seq !== occLoadSeq) return
         occNote.value = `第 ${frame} 帧占据读取失败：${(err as Error).message}`
         core.occLayer.value = null
         return
       }
     }
+    // 异步读取期间可能已经切帧或关闭了显示，丢弃过时结果
+    if (seq !== occLoadSeq || !showOcc.value || currentFrameNumber() !== frame) return
     occSpec.value = spec
     core.occLayer.value = { ...spec, occupied: occ.occupied, labels: occ.labels }
     core.occSlice.value = [sliceLow.value, sliceHigh.value]
@@ -337,30 +343,34 @@ export function useTasks(core: StudioCore, deps: TaskDeps) {
       return
     }
 
-    const occ = occCache.get(frame) ?? (await getOccFrame(blobs, entry.ref))
-    const beforeRef = entry.ref
-    const next = editOccupancy(occ, spec, [{ index, label: action === 'add' ? labelIdx : null }])
-    const ref = await putOccFrame(blobs, next)
+    try {
+      const occ = occCache.get(frame) ?? (await getOccFrame(blobs, entry.ref))
+      const beforeRef = entry.ref
+      const next = editOccupancy(occ, spec, [{ index, label: action === 'add' ? labelIdx : null }])
+      const ref = await putOccFrame(blobs, next)
 
-    const payload: OccupancyTaskData = {
-      ...(doc.tasks.occupancy as OccupancyTaskData),
-      spec,
-      frames: occEntries.value.map((e) => (e.frame === frame ? { frame, ref } : e)),
+      const payload: OccupancyTaskData = {
+        ...(doc.tasks.occupancy as OccupancyTaskData),
+        spec,
+        frames: occEntries.value.map((e) => (e.frame === frame ? { frame, ref } : e)),
+      }
+      deps.applyEdit(
+        buildTaskPayloadCommand({
+          task: 'occupancy',
+          before: doc.tasks.occupancy ?? null,
+          after: payload,
+          label: `${action === 'add' ? '补' : '删'}占据体素（第 ${frame} 帧）`,
+        }),
+      )
+
+      occCache.set(frame, next)
+      occRefs.set(frame, ref)
+      if (beforeRef !== ref) occLoaded.value = occCache.size
+      await refreshCurrentOcc()
+      deps.say(`${action === 'add' ? '已补' : '已删'}一格（${label}）· 第 ${frame} 帧 · 可撤销`)
+    } catch (err) {
+      deps.say(`修改占据体素失败：${(err as Error).message}`)
     }
-    deps.applyEdit(
-      buildTaskPayloadCommand({
-        task: 'occupancy',
-        before: doc.tasks.occupancy ?? null,
-        after: payload,
-        label: `${action === 'add' ? '补' : '删'}占据体素（第 ${frame} 帧）`,
-      }),
-    )
-
-    occCache.set(frame, next)
-    occRefs.set(frame, ref)
-    if (beforeRef !== ref) occLoaded.value = occCache.size
-    await refreshCurrentOcc()
-    deps.say(`${action === 'add' ? '已补' : '已删'}一格（${label}）· 第 ${frame} 帧 · 可撤销`)
   }
 
   function toggleOcc(): void {
@@ -634,6 +644,10 @@ export function useTasks(core: StudioCore, deps: TaskDeps) {
 
   watch(currentFrameNumber, () => {
     if (showOcc.value) void refreshCurrentOcc()
+    if (showFlow.value) {
+      core.flowSegments.value = buildFlowSegments()
+      core.syncViewer()
+    }
   })
   watch(
     () => core.docVersion.value,

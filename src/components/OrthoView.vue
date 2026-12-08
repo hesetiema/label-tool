@@ -207,7 +207,13 @@ function fitView() {
 }
 
 function rebuildCloudLayer() {
-  if (!props.cloud || !width || !height) return
+  if (!props.cloud) {
+    cloudLayer.width = 0
+    cloudLayer.height = 0
+    cloudDirty = false
+    return
+  }
+  if (!width || !height) return
   const [ia, ib] = axisPair.value
   const w = Math.max(1, Math.round(width * dpr))
   const h = Math.max(1, Math.round(height * dpr))
@@ -1166,8 +1172,10 @@ onMounted(() => {
 
   ro = new ResizeObserver(() => {
     const rect = host.getBoundingClientRect()
-    const nextW = Math.max(1, Math.floor(rect.width))
-    const nextH = Math.max(1, Math.floor(rect.height))
+    // v-show 隐藏时容器尺寸为 0×0，保留现有宽高与缩放平移状态，避免重新显示时误触发 fitView
+    if (rect.width < 1 || rect.height < 1) return
+    const nextW = Math.floor(rect.width)
+    const nextH = Math.floor(rect.height)
     if (nextW === width && nextH === height) return
     const first = width <= 1 && height <= 1
     width = nextW
@@ -1287,6 +1295,11 @@ watch(
 watch(
   () => props.hoverId,
   () => redraw(),
+)
+watch(
+  () => props.lockedIds,
+  () => redraw(),
+  { deep: true },
 )
 // 联动缩放：只接受别的视图发来的信号，忽略自己那条
 watch(

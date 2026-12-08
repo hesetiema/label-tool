@@ -465,11 +465,15 @@ export function useDataset(core: StudioCore) {
         current.count,
       )
       // 替换整个点云对象而非原地改字段，保证 Vue 响应式与渲染缓存都失效
-      cloud.value = {
+      const labeledCloud = {
         ...current,
         labels,
         instances,
         semanticClasses: SEMANTIC_KITTI_CLASSES,
+      }
+      cloud.value = labeledCloud
+      if (frames.value[currentFrame.value]) {
+        frames.value[currentFrame.value].cloud = labeledCloud
       }
       invalidateCloud()
       pointColorBy.value = 'semantic'

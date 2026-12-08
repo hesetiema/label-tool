@@ -217,7 +217,10 @@ function endDrag() {
   setTrackLifecycle(d.id, d.first, d.last)
 }
 
-onBeforeUnmount(() => window.removeEventListener('pointermove', onDragMove))
+onBeforeUnmount(() => {
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointermove', onInsMove)
+})
 
 /* ---------------- 右键菜单 ---------------- */
 const menu = ref<{ x: number; y: number; row: Row; frame: number } | null>(null)
@@ -225,7 +228,9 @@ const menu = ref<{ x: number; y: number; row: Row; frame: number } | null>(null)
 function onBarContextMenu(e: MouseEvent, row: Row) {
   e.preventDefault()
   selectBox(row.id)
-  menu.value = { x: e.clientX, y: e.clientY, row, frame: frameFromEvent(e) }
+  const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 180))
+  const y = Math.max(8, Math.min(e.clientY, window.innerHeight - 220))
+  menu.value = { x, y, row, frame: frameFromEvent(e) }
 }
 
 function closeMenu() {
@@ -418,11 +423,21 @@ watch(
   { flush: 'post' },
 )
 
+watch(
+  canvasRef,
+  (el) => {
+    resizeObs?.disconnect()
+    resizeObs = null
+    if (el?.parentElement) {
+      resizeObs = new ResizeObserver(() => drawChannels())
+      resizeObs.observe(el.parentElement)
+      drawChannels()
+    }
+  },
+  { flush: 'post' },
+)
+
 onMounted(() => {
-  if (canvasRef.value?.parentElement) {
-    resizeObs = new ResizeObserver(() => drawChannels())
-    resizeObs.observe(canvasRef.value.parentElement)
-  }
   drawChannels()
 })
 onBeforeUnmount(() => {

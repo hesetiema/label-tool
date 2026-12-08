@@ -39,14 +39,14 @@ const {
   addAtFrame,
   removeSelected,
   setReview,
-  acceptAll,
+  acceptAllVla,
   resetAlign,
   shiftAlign,
   setHz,
   setSign,
   toggleChannel,
   channelVisible,
-  loadDemo,
+  loadVlaDemo,
   toggleDemoError,
   importJsonl,
   exportJsonl,
@@ -156,7 +156,7 @@ const signTags = computed(() => Object.entries(vla.value?.signMap ?? {}))
     </div>
 
     <div class="vla-row">
-      <button class="ghost" :disabled="!!vlaBusy" @click="loadDemo">生成演示</button>
+      <button class="ghost" :disabled="!!vlaBusy" @click="loadVlaDemo">生成演示</button>
       <button class="ghost" :disabled="!!vlaBusy" @click="fileInput?.click()">导入 JSONL</button>
       <button class="ghost" :disabled="!vla" @click="exportJsonl">导出 JSONL</button>
       <button class="ghost" :disabled="!vla" @click="clearVla">清除</button>
@@ -183,7 +183,7 @@ const signTags = computed(() => Object.entries(vla.value?.signMap ?? {}))
         <button class="ghost" @click="addAtGap">补空档</button>
         <button class="ghost" @click="addAtFrame(frameNumber())">在第 {{ frameNumber() }} 帧新增</button>
         <button class="ghost" @click="selectAtCurrentFrame">选中当前帧</button>
-        <button class="ghost" :disabled="!pendingCount" @click="acceptAll">全部确认 {{ pendingCount || '' }}</button>
+        <button class="ghost" :disabled="!pendingCount" @click="acceptAllVla">全部确认 {{ pendingCount || '' }}</button>
       </div>
 
       <ul class="vla-list">

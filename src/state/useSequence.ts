@@ -196,6 +196,10 @@ export function useSequence(core: StudioCore) {
    * 与旧实现的区别：一条命令覆盖全部轨迹，Ctrl+Z 一次整段回退。
    */
   function doInterpolate() {
+    if (core.readOnly.value) {
+      statusText.value = core.readOnlyNote.value || '只读模式：无法插值'
+      return
+    }
     const s = store.value
     if (!s) {
       statusText.value = '请先加载至少两帧的数据'
@@ -208,6 +212,7 @@ export function useSequence(core: StudioCore) {
     }
     s.exec(command)
     core.refreshFrameBoxes(command.meta.affects.frames)
+    core.syncHistoryUi()
     boxes.value = core.materializeNow()
     selectedId.value = null
     syncViewer()
@@ -239,6 +244,10 @@ export function useSequence(core: StudioCore) {
    * 最终产出一条 batch 命令，撤销一次全退。
    */
   function doPropagate() {
+    if (core.readOnly.value) {
+      statusText.value = core.readOnlyNote.value || '只读模式：无法跨帧传播'
+      return
+    }
     const s = store.value
     const id = selectedId.value
     if (!s || !frames.value.length || !id) {
@@ -265,6 +274,7 @@ export function useSequence(core: StudioCore) {
     }
     s.exec(command)
     core.refreshFrameBoxes(command.meta.affects.frames)
+    core.syncHistoryUi()
     boxes.value = core.materializeNow()
     origin.value = cloneBoxes([edited])[0]
     syncViewer()
@@ -293,6 +303,10 @@ export function useSequence(core: StudioCore) {
 
   /** 演示"显式标记遮挡"：把有 track_gap 的目标在缺口帧标为 occluded，看健康分回升 */
   function runOcclusionDemo() {
+    if (core.readOnly.value) {
+      statusText.value = core.readOnlyNote.value || '只读模式：无法标记遮挡'
+      return
+    }
     const s = store.value
     if (!s || frames.value.length < 2) {
       statusText.value = '请先加载序列演示（至少 2 帧）'
@@ -317,9 +331,10 @@ export function useSequence(core: StudioCore) {
     // 正式做法：一条 setObservation/insertFrames 命令，可撤销、可导出
     s.exec(buildOcclusionMarkerCommand(track, gap.frame, geometry))
     core.refreshFrameBoxes([gap.frame])
+    core.syncHistoryUi()
     const after = evaluateTemporal(frames.value)
     temporalReport.value = after
-    gotoFrame(gap.frame)
+    gotoFrameIndex(gap.frame)
     statusText.value = `已把 ${gap.objId} 在第 ${gap.frame} 帧标记为遮挡：健康分 ${before.score} → ${after.score}，该处断裂不再误报（遮挡点 ${after.occludedPoints} 个）`
     syncViewer()
     markDirty()
@@ -353,7 +368,7 @@ export function useSequence(core: StudioCore) {
 
   /** 点击质检问题行：跳到出问题的帧 */
   function gotoIssueFrame(frame: number) {
-    gotoFrame(frame)
+    gotoFrameIndex(frame)
   }
 
   // ---- 轨迹级操作（时间线面板的入口）----
@@ -366,6 +381,10 @@ export function useSequence(core: StudioCore) {
 
   /** 在某帧补一个关键帧：几何由相邻关键帧插值推断，然后落盘成人工关键帧 */
   function addKeyframeAt(trackId: string, frame: number) {
+    if (core.readOnly.value) {
+      statusText.value = core.readOnlyNote.value || '只读模式：无法新增关键帧'
+      return
+    }
     const s = store.value
     const track = s?.getTrack(trackId)
     if (!s || !track) return
@@ -393,6 +412,7 @@ export function useSequence(core: StudioCore) {
     )
     core.refreshFrameBoxes([frame])
     core.bumpDoc()
+    core.syncHistoryUi()
     if (core.frameNumber() === frame) boxes.value = core.materializeNow()
     syncViewer()
     markDirty()
@@ -405,6 +425,10 @@ export function useSequence(core: StudioCore) {
    * 一次拖拽会产生几十条撤销记录，Ctrl+Z 变成了"退格键"。
    */
   function setTrackLifecycle(trackId: string, first: number, last: number) {
+    if (core.readOnly.value) {
+      statusText.value = core.readOnlyNote.value || '只读模式：无法修改生命周期'
+      return
+    }
     const s = store.value
     const track = s?.getTrack(trackId)
     if (!s || !track) return
@@ -413,6 +437,7 @@ export function useSequence(core: StudioCore) {
     s.exec(command)
     core.refreshFrameBoxes(command.meta.affects.frames)
     core.bumpDoc()
+    core.syncHistoryUi()
     boxes.value = core.materializeNow()
     core.pruneSelection()
     syncViewer()
@@ -422,6 +447,10 @@ export function useSequence(core: StudioCore) {
 
   /** 拆分选中轨迹：frame 及之后归新 id（换车/再进入场景的串 ID 修复） */
   function splitSelectedAt(frame: number) {
+    if (core.readOnly.value) {
+      statusText.value = core.readOnlyNote.value || '只读模式：无法拆分轨迹'
+      return
+    }
     const s = store.value
     const id = selectedId.value
     const track = id ? s?.getTrack(id) : null
@@ -437,6 +466,7 @@ export function useSequence(core: StudioCore) {
     s.exec(command)
     core.refreshFrameBoxes(command.meta.affects.frames)
     core.bumpDoc()
+    core.syncHistoryUi()
     boxes.value = core.materializeNow()
     core.pruneSelection()
     syncViewer()
@@ -446,6 +476,10 @@ export function useSequence(core: StudioCore) {
 
   /** 合并选中的多条轨迹：第一条为 keep，其余被吸收 */
   function mergeSelectedTracks() {
+    if (core.readOnly.value) {
+      statusText.value = core.readOnlyNote.value || '只读模式：无法合并轨迹'
+      return
+    }
     const s = store.value
     const ids = [...selectedIds.value]
     if (!s || ids.length < 2) {
@@ -465,6 +499,7 @@ export function useSequence(core: StudioCore) {
     s.exec(command)
     core.refreshFrameBoxes(command.meta.affects.frames)
     core.bumpDoc()
+    core.syncHistoryUi()
     boxes.value = core.materializeNow()
     core.pruneSelection()
     selectedId.value = keep!.id

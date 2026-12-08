@@ -342,11 +342,13 @@ export function useAnnotation(core: StudioCore) {
     )
   }
 
-  /** 克隆选中的一批框，并把 id 换成新的、整体偏移 2m（避免与原框完全重叠） */
+  /** 克隆选中的一批框，并把 id 换成互不冲突的新号、整体偏移 2m（避免与原框完全重叠） */
   function cloneAsNew(src: Box3D[]): Box3D[] {
+    let seq = Number(nextId())
+    if (!Number.isFinite(seq)) seq = 1
     return src.map((b) => ({
       ...cloneBoxes([b])[0],
-      id: nextId(),
+      id: String(seq++),
       position: { ...b.position, x: b.position.x + 2, y: b.position.y + 2 },
     }))
   }
@@ -398,6 +400,10 @@ export function useAnnotation(core: StudioCore) {
    * 目标帧已有同 id 的框就跳过，不覆盖已经手工调过的标注。
    */
   function copyToFrames(scope: CopyScope) {
+    if (core.readOnly.value) {
+      statusText.value = core.readOnlyNote.value || '只读模式：无法跨帧复制'
+      return
+    }
     const s = core.store.value
     if (!frames.value.length || !s) {
       statusText.value = '跨帧复制需要先加载多帧序列'
@@ -441,6 +447,7 @@ export function useAnnotation(core: StudioCore) {
     }
     s.exec(command)
     core.refreshFrameBoxes(command.meta.affects.frames)
+    core.syncHistoryUi()
     markDirty()
     syncViewer()
     const added = command.meta.affects.frames.length
@@ -607,6 +614,10 @@ export function useAnnotation(core: StudioCore) {
         // 自动识别 SUSTech / KITTI / DAIR-V2X / nuScenes / Waymo
         const result = parseLabelsAuto(text, file.name)
         boxes.value = result.boxes
+        // 多帧序列下必须同步写入当前帧，否则 rebuildDocument() 会把 frames 里的旧框刷回来
+        if (frames.value.length && frames.value[currentFrame.value]) {
+          frames.value[currentFrame.value].boxes = cloneBoxes(result.boxes)
+        }
         const skipNote = result.skipped.length
           ? ` · 跳过 ${result.skipped.map((s) => `${s.reason}×${s.count}`).join('、')}`
           : ''
@@ -780,6 +791,21 @@ export function useAnnotation(core: StudioCore) {
         return
       }
     }
+
+    // 不拦截带 Ctrl/Meta/Alt 的浏览器快捷键（如 Ctrl+R 刷新、Ctrl+W 关闭、Ctrl+F 查找）
+    if (ctrl || e.altKey) return
+    const isEditKey =
+      key === 'w' ||
+      key === 's' ||
+      key === 'a' ||
+      key === 'd' ||
+      key === 'q' ||
+      key === 'e' ||
+      key === 'r' ||
+      key === 'f' ||
+      key === 'delete' ||
+      key === 'backspace'
+    if (!isEditKey) return
 
     const targets = selectedBoxes.value.filter((b) => !core.isLocked(b.id))
     if (!targets.length) {

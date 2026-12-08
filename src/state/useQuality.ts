@@ -125,31 +125,36 @@ export function useQuality(core: StudioCore) {
   async function runPerfTest() {
     if (perfBusy.value) return
     perfBusy.value = true
-    statusText.value = '正在生成 100 万点…'
-    await nextTick()
-    const raw = generateMassiveCloud(1_000_000)
-    statusText.value = '体素下采样 + 距离 LOD 处理中…'
-    await nextTick()
-    const voxel = voxelDownsample(raw, 0.5)
-    const lod = distanceLod(voxel.cloud, { nearRadius: 45, farKeep: 0.5 })
+    try {
+      statusText.value = '正在生成 100 万点…'
+      await nextTick()
+      const raw = generateMassiveCloud(1_000_000)
+      statusText.value = '体素下采样 + 距离 LOD 处理中…'
+      await nextTick()
+      const voxel = voxelDownsample(raw, 0.5)
+      const lod = distanceLod(voxel.cloud, { nearRadius: 45, farKeep: 0.5 })
 
-    frames.value = []
-    calib.value = null
-    imageUrl.value = ''
-    setLayout('cloud')
-    cloud.value = lod.cloud
-    boxes.value = []
-    selectedId.value = null
-    resetHistory()
-    invalidateCloud()
-    syncViewer()
-    getViewer()?.focusOnCloud(cloud.value)
+      core.setFrameLoader(null)
+      frames.value = []
+      calib.value = null
+      imageUrl.value = ''
+      setLayout('cloud')
+      cloud.value = lod.cloud
+      boxes.value = []
+      selectedId.value = null
+      core.rebuildDocument()
+      resetHistory()
+      invalidateCloud()
+      syncViewer()
+      getViewer()?.focusOnCloud(cloud.value)
 
-    const fps = await measureFps(1500)
-    const fmt = (n: number) => n.toLocaleString()
-    perfStats.value = `${fmt(raw.count)} → 体素 ${fmt(voxel.outputCount)}（${voxel.elapsedMs.toFixed(0)}ms）→ LOD ${fmt(lod.outputCount)}（${lod.elapsedMs.toFixed(0)}ms）· ${fps} FPS`
-    statusText.value = `性能压测完成：${fmt(lod.outputCount)} 点 @ ${fps} FPS`
-    perfBusy.value = false
+      const fps = await measureFps(1500)
+      const fmt = (n: number) => n.toLocaleString()
+      perfStats.value = `${fmt(raw.count)} → 体素 ${fmt(voxel.outputCount)}（${voxel.elapsedMs.toFixed(0)}ms）→ LOD ${fmt(lod.outputCount)}（${lod.elapsedMs.toFixed(0)}ms）· ${fps} FPS`
+      statusText.value = `性能压测完成：${fmt(lod.outputCount)} 点 @ ${fps} FPS`
+    } finally {
+      perfBusy.value = false
+    }
   }
 
   return {

@@ -223,6 +223,8 @@ export class PointCloudViewer {
   }
 
   private onDoubleClickFit = () => {
+    this.cameraRoll = 0
+    this.camera.up.set(0, 0, 1)
     this.controls.target.set(0, 0, 0)
     this.camera.position.set(30, -40, 30)
     this.controls.update()
@@ -359,6 +361,7 @@ export class PointCloudViewer {
     const isoChanged =
       (opts.isolateBounds?.cx ?? null) !== (this.appearance.isolateBounds?.cx ?? null) ||
       (opts.isolateBounds?.cy ?? null) !== (this.appearance.isolateBounds?.cy ?? null) ||
+      (opts.isolateBounds?.cz ?? null) !== (this.appearance.isolateBounds?.cz ?? null) ||
       (opts.isolateBounds?.radius ?? null) !== (this.appearance.isolateBounds?.radius ?? null)
     const pointCloudChanged =
       opts.pointColorBy !== this.appearance.pointColorBy ||
@@ -553,7 +556,8 @@ export class PointCloudViewer {
         const faces = this.makeFaces(box, color)
         const label = this.makeLabelSprite(box, color)
         const orientation = this.makeOrientation(box, color)
-        vis = { edges, faces, label, orientation, sig, labelText: `${box.label}#${box.id}`, color }
+        const labelKey = `${box.label}#${box.id}|${box.review ?? ''}|${box.confidence ?? ''}|${box.visibility ?? ''}`
+        vis = { edges, faces, label, orientation, sig, labelText: labelKey, color }
         this.boxVisuals.set(box.id, vis)
         this.scene.add(faces, edges, label, orientation)
         changed = true
@@ -582,7 +586,7 @@ export class PointCloudViewer {
         ;(vis.orientation.material as THREE.Material).dispose()
         vis.orientation.material = nextOrient.material
 
-        const text = `${box.label}#${box.id}`
+        const text = `${box.label}#${box.id}|${box.review ?? ''}|${box.confidence ?? ''}|${box.visibility ?? ''}`
         if (vis.labelText !== text || vis.color !== color) {
           this.paintLabelSprite(vis.label, box, color)
           vis.labelText = text
@@ -760,7 +764,7 @@ export class PointCloudViewer {
 
   setOccupancyLayer(layer: OccupancyLayerData | null, opts: OccupancyLayerOptions = {}) {
     const sig = layer
-      ? `${layer.occupied.length}|${hashUint32(layer.occupied)}|${opts.slice?.join(',') ?? ''}|${layer.size.x}x${layer.size.y}x${layer.size.z}|${layer.classIds.join(',')}`
+      ? `${layer.occupied.length}|${hashUint32(layer.occupied)}|${hashUint32(layer.labels)}|${opts.slice?.join(',') ?? ''}|${layer.size.x}x${layer.size.y}x${layer.size.z}|${layer.classIds.join(',')}`
       : 'null'
     if (sig === this.occSig) return
     this.occSig = sig
@@ -1128,6 +1132,7 @@ export class PointCloudViewer {
     this.renderer.domElement.removeEventListener('dblclick', this.onDoubleClickFit)
     this.setWatermark(false)
     this.setCameraTrajectory(null)
+    this.setTrajectories([], 0, null)
     this.clearHover()
     this.setOccupancyLayer(null)
     this.setFlowLayer(null)
@@ -1143,9 +1148,15 @@ export class PointCloudViewer {
       ;(vis.orientation.material as THREE.Material).dispose()
     }
     this.boxVisuals.clear()
-    this.cloudPoints?.geometry.dispose()
+    if (this.cloudPoints) {
+      this.cloudPoints.geometry.dispose()
+      const mat = this.cloudPoints.material as THREE.Material | THREE.Material[]
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
+      else mat.dispose()
+    }
     this.controls.dispose()
     this.renderer.dispose()
+    this.renderer.domElement.remove()
   }
 }
 
@@ -1158,7 +1169,7 @@ function colorOfTrack(id: string): number {
 }
 
 /** 内容哈希：ROI 改一格但数量不变时，靠它让签名失效 */
-function hashUint32(arr: Uint32Array): number {
+function hashUint32(arr: ArrayLike<number>): number {
   let h = 0x811c9dc5
   for (let i = 0; i < arr.length; i++) {
     h ^= arr[i]

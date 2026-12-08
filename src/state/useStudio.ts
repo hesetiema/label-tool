@@ -531,6 +531,10 @@ export function useStudio() {
    * 各处业务代码自己写这五行，迟早会漏一步。
    */
   function applyEdit(cmd: Command): void {
+    if (core.readOnly.value) {
+      core.statusText.value = core.readOnlyNote.value || '只读模式：无法修改标注'
+      return
+    }
     const s = core.store.value
     if (!s) return
     s.exec(cmd)
@@ -580,7 +584,7 @@ export function useStudio() {
    * 轨迹的 states —— 拖框时每帧都扫一遍会白烧 CPU。
    */
   watch(core.docVersion, () => {
-    if (preAnnotation.reviewOpen.value) preAnnotation.refresh()
+    if (preAnnotation.reviewOpen.value) preAnnotation.refreshReview()
   })
 
   /**
@@ -835,7 +839,7 @@ export function useStudio() {
   function onResizeShortcut(e: KeyboardEvent) {
     const tag = (e.target as HTMLElement)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-    if (e.key === 'F1' || (e.key === '?' && !e.shiftKey)) {
+    if (e.key === 'F1' || e.key === '?') {
       e.preventDefault()
       showHelp.value = !showHelp.value
     }
@@ -844,6 +848,9 @@ export function useStudio() {
       menuOpen.value = false
     }
   }
+
+  let rafId: number | null = null
+  let gcStartupTimer: number | null = null
 
   onMounted(async () => {
     await nextTick()
@@ -901,6 +908,7 @@ export function useStudio() {
             status === 'lost'
               ? '3D 视口图形上下文丢失（GPU 重置/休眠唤醒），等待浏览器恢复…标注数据未受影响，三视图仍可编辑'
               : '3D 视口已恢复'
+          if (status === 'restored') core.syncViewer()
         },
       })
       core.setViewer(viewer)
@@ -998,15 +1006,31 @@ export function useStudio() {
 
     // 启动清扫：只有等装载/恢复都完成，才知道"当前数据集"和"草稿指向的数据集"。
     // 延迟一拍是为了不和首帧解码抢主线程。
-    window.setTimeout(() => {
+    gcStartupTimer = window.setTimeout(() => {
+      gcStartupTimer = null
       void runBlobGc({ trigger: 'startup' })
     }, 1500)
 
     ;(function animate() {
-      requestAnimationFrame(animate)
+      rafId = requestAnimationFrame(animate)
       viewer?.render()
     })()
   })
+
+  // 外观面板的 8 个展示参数变更后必须同步到 3D 视口
+  watch(
+    [
+      core.colorBy,
+      core.pointColorBy,
+      core.opacity,
+      core.outlinedBorders,
+      core.showOrientation,
+      core.hideGround,
+      core.edlEnabled,
+      core.isolateSelected,
+    ],
+    () => core.syncViewer(),
+  )
 
   // 主视口 / 正交条显隐后必须重算 WebGL 画布尺寸
   watch([core.orthoMax, core.showOrtho, core.layout], () => {
@@ -1014,6 +1038,15 @@ export function useStudio() {
   })
 
   onBeforeUnmount(() => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    if (gcStartupTimer !== null) {
+      window.clearTimeout(gcStartupTimer)
+      gcStartupTimer = null
+    }
+    preAnnotation.cancel()
     sequence.pausePlay()
     camera.cleanup()
     reclaimer.dispose()
