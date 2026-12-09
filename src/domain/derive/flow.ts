@@ -180,27 +180,26 @@ function buildGrid(b: Band, cell: number): { map: Map<number, number[]>; key: (x
 }
 
 /**
- * 在给定位姿下打分：变换后的源点有多少能落进目标点云的 tolerance 内。
+ * 在已按 dyaw 预旋转的源点上打分：只加平移 (dx, dy)，把三角函数与旋转提到外层 yaw 循环。
  * 返回内点数与残差平方和，用于粗搜比较与最终 rmse。
  */
-function score(
-  src: Band,
+function scoreRotated(
+  rotX: Float32Array,
+  rotY: Float32Array,
+  count: number,
   dst: Band,
   grid: ReturnType<typeof buildGrid>,
   dx: number,
   dy: number,
-  dyaw: number,
   tolerance: number,
 ): { inliers: number; sse: number } {
-  const c = Math.cos(dyaw)
-  const s = Math.sin(dyaw)
   const cell = 1
   const tol2 = tolerance * tolerance
   let inliers = 0
   let sse = 0
-  for (let i = 0; i < src.count; i++) {
-    const px = src.x[i] * c - src.y[i] * s + dx
-    const py = src.x[i] * s + src.y[i] * c + dy
+  for (let i = 0; i < count; i++) {
+    const px = rotX[i] + dx
+    const py = rotY[i] + dy
     const gx = Math.floor(px / cell)
     const gy = Math.floor(py / cell)
     let best = Infinity
@@ -244,15 +243,26 @@ export function estimateEgoMotion(a: CloudLike, b: CloudLike, opts: EgoOptions =
   if (src.count < 20 || dst.count < 20) return empty
 
   const grid = buildGrid(dst, 1)
+  const rotX = new Float32Array(src.count)
+  const rotY = new Float32Array(src.count)
+  const rotateSrc = (yaw: number) => {
+    const c = Math.cos(yaw)
+    const s = Math.sin(yaw)
+    for (let i = 0; i < src.count; i++) {
+      rotX[i] = src.x[i] * c - src.y[i] * s
+      rotY[i] = src.x[i] * s + src.y[i] * c
+    }
+  }
   let best = { dx: 0, dy: 0, dyaw: 0, inliers: -1, sse: 0 }
 
   // 粗搜：0.6m / 0.05rad。3m 范围内 11×11×9 = 1089 个位姿，每个 400 点
   const coarseShift = 0.6
   const coarseYaw = 0.05
   for (let yaw = -maxYaw; yaw <= maxYaw + 1e-9; yaw += coarseYaw) {
+    rotateSrc(yaw)
     for (let dx = -maxShift; dx <= maxShift + 1e-9; dx += coarseShift) {
       for (let dy = -maxShift; dy <= maxShift + 1e-9; dy += coarseShift) {
-        const r = score(src, dst, grid, dx, dy, yaw, tolerance)
+        const r = scoreRotated(rotX, rotY, src.count, dst, grid, dx, dy, tolerance)
         if (r.inliers > best.inliers || (r.inliers === best.inliers && r.sse < best.sse)) {
           best = { dx, dy, dyaw: yaw, inliers: r.inliers, sse: r.sse }
         }
@@ -263,9 +273,10 @@ export function estimateEgoMotion(a: CloudLike, b: CloudLike, opts: EgoOptions =
   // 细搜：在粗解附近 0.15m / 0.01rad 内再走一遍
   const center = { ...best }
   for (let yaw = center.dyaw - coarseYaw; yaw <= center.dyaw + coarseYaw + 1e-9; yaw += 0.01) {
+    rotateSrc(yaw)
     for (let dx = center.dx - coarseShift; dx <= center.dx + coarseShift + 1e-9; dx += 0.15) {
       for (let dy = center.dy - coarseShift; dy <= center.dy + coarseShift + 1e-9; dy += 0.15) {
-        const r = score(src, dst, grid, dx, dy, yaw, tolerance)
+        const r = scoreRotated(rotX, rotY, src.count, dst, grid, dx, dy, tolerance)
         if (r.inliers > best.inliers || (r.inliers === best.inliers && r.sse < best.sse)) {
           best = { dx, dy, dyaw: yaw, inliers: r.inliers, sse: r.sse }
         }

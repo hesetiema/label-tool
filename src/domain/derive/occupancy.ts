@@ -303,20 +303,6 @@ interface Cell {
   trackId: TrackId
 }
 
-function insideObb(g: BoxGeometryLike, p: Vec3, eps: number): boolean {
-  const dx = p.x - g.position.x
-  const dy = p.y - g.position.y
-  const dz = p.z - g.position.z
-  const c = Math.cos(g.yaw)
-  const s = Math.sin(g.yaw)
-  // 逆旋转：world → 框坐标系。yaw 绕 z 轴，所以 z 不变
-  const lx = dx * c + dy * s
-  const ly = -dx * s + dy * c
-  return (
-    Math.abs(lx) <= g.scale.x / 2 + eps && Math.abs(ly) <= g.scale.y / 2 + eps && Math.abs(dz) <= g.scale.z / 2 + eps
-  )
-}
-
 /** 冲突裁决：体积小的赢（大框通常把旁边的东西裹进来了），再比置信度、类别优先级、id */
 function beats(a: Cell, b: Cell): boolean {
   if (Math.abs(a.volume - b.volume) > 1e-6) return a.volume < b.volume
@@ -378,9 +364,14 @@ export function carveFromTracks(
       trackId: track.id,
     }
 
-    // AABB → 体素范围。半宽之外再留一格：yaw 旋转后角点会超出 AABB 才会漏
-    const hx = (Math.abs(g.scale.x * Math.cos(g.yaw)) + Math.abs(g.scale.y * Math.sin(g.yaw))) / 2
-    const hy = (Math.abs(g.scale.x * Math.sin(g.yaw)) + Math.abs(g.scale.y * Math.cos(g.yaw))) / 2
+    // AABB → 体素范围。把三角函数提到外层，内层直接用标量判断避免逐体素分配对象与重算 cos/sin
+    const cosY = Math.cos(g.yaw)
+    const sinY = Math.sin(g.yaw)
+    const halfX = g.scale.x / 2 + eps
+    const halfY = g.scale.y / 2 + eps
+    const halfZ = g.scale.z / 2 + eps
+    const hx = (Math.abs(g.scale.x * cosY) + Math.abs(g.scale.y * sinY)) / 2
+    const hy = (Math.abs(g.scale.x * sinY) + Math.abs(g.scale.y * cosY)) / 2
     const hz = g.scale.z / 2
     const ix0 = Math.floor((g.position.x - hx - spec.origin.x) / res)
     const ix1 = Math.floor((g.position.x + hx - spec.origin.x) / res)
@@ -390,14 +381,19 @@ export function carveFromTracks(
     const iz1 = Math.floor((g.position.z + hz - spec.origin.z) / res)
 
     for (let iz = iz0; iz <= iz1; iz++) {
+      const cz = spec.origin.z + (iz + 0.5) * res
+      if (Math.abs(cz - g.position.z) > halfZ) continue
       for (let iy = iy0; iy <= iy1; iy++) {
+        const cy = spec.origin.y + (iy + 0.5) * res
+        const dy = cy - g.position.y
         for (let ix = ix0; ix <= ix1; ix++) {
           const idx = voxelToIndex(spec, ix, iy, iz)
           if (idx < 0) continue
           const cx = spec.origin.x + (ix + 0.5) * res
-          const cy = spec.origin.y + (iy + 0.5) * res
-          const cz = spec.origin.z + (iz + 0.5) * res
-          if (!insideObb(g, { x: cx, y: cy, z: cz }, eps)) continue
+          const dx = cx - g.position.x
+          const lx = dx * cosY + dy * sinY
+          const ly = -dx * sinY + dy * cosY
+          if (Math.abs(lx) > halfX || Math.abs(ly) > halfY) continue
           covered++
           if (ground) {
             const gz = groundAt(ground, cx, cy)
@@ -513,8 +509,14 @@ export interface BoxOccupancy {
 /** 一个框内有多少体素被占用、分别是什么类 —— I1/I2 两个规则的唯一口径 */
 export function occupiedInBox(frame: OccupancyFrame, spec: OccupancyGridSpec, box: BoxGeometryLike): BoxOccupancy {
   const res = spec.resolution
-  const hx = (Math.abs(box.scale.x * Math.cos(box.yaw)) + Math.abs(box.scale.y * Math.sin(box.yaw))) / 2
-  const hy = (Math.abs(box.scale.x * Math.sin(box.yaw)) + Math.abs(box.scale.y * Math.cos(box.yaw))) / 2
+  const eps = res * 1e-6
+  const cosY = Math.cos(box.yaw)
+  const sinY = Math.sin(box.yaw)
+  const halfX = box.scale.x / 2 + eps
+  const halfY = box.scale.y / 2 + eps
+  const halfZ = box.scale.z / 2 + eps
+  const hx = (Math.abs(box.scale.x * cosY) + Math.abs(box.scale.y * sinY)) / 2
+  const hy = (Math.abs(box.scale.x * sinY) + Math.abs(box.scale.y * cosY)) / 2
   const hz = box.scale.z / 2
   const ix0 = Math.floor((box.position.x - hx - spec.origin.x) / res)
   const ix1 = Math.floor((box.position.x + hx - spec.origin.x) / res)
@@ -527,14 +529,19 @@ export function occupiedInBox(frame: OccupancyFrame, spec: OccupancyGridSpec, bo
   let occupied = 0
   const perClass = new Map<number, number>()
   for (let iz = iz0; iz <= iz1; iz++) {
+    const cz = spec.origin.z + (iz + 0.5) * res
+    if (Math.abs(cz - box.position.z) > halfZ) continue
     for (let iy = iy0; iy <= iy1; iy++) {
+      const cy = spec.origin.y + (iy + 0.5) * res
+      const dy = cy - box.position.y
       for (let ix = ix0; ix <= ix1; ix++) {
         const idx = voxelToIndex(spec, ix, iy, iz)
         if (idx < 0) continue
         const cx = spec.origin.x + (ix + 0.5) * res
-        const cy = spec.origin.y + (iy + 0.5) * res
-        const cz = spec.origin.z + (iz + 0.5) * res
-        if (!insideObb(box, { x: cx, y: cy, z: cz }, res * 1e-6)) continue
+        const dx = cx - box.position.x
+        const lx = dx * cosY + dy * sinY
+        const ly = -dx * sinY + dy * cosY
+        if (Math.abs(lx) > halfX || Math.abs(ly) > halfY) continue
         covered++
         const label = labelAt(frame, idx)
         if (label < 0) continue
@@ -711,14 +718,16 @@ const BUNDLE_MAGIC = 'OCB1'
 
 export function encodeOccBundle(spec: OccupancyGridSpec, frames: readonly OccupancyFrame[]): ArrayBuffer {
   const chunks = frames.map((f) => encodeOccRle(f))
-  const entries = frames.map((f, i) => ({
-    frame: f.frame,
-    offset: chunks.slice(0, i).reduce((n, c) => n + c.byteLength, 0),
-    bytes: chunks[i].byteLength,
-  }))
+  let offset = 0
+  const entries = frames.map((f, i) => {
+    const bytes = chunks[i].byteLength
+    const entry = { frame: f.frame, offset, bytes }
+    offset += bytes
+    return entry
+  })
   const header = new TextEncoder().encode(JSON.stringify({ spec, frames: entries }))
   const headLen = 4 + 4 + header.length
-  const total = headLen + chunks.reduce((n, c) => n + c.byteLength, 0)
+  const total = headLen + offset
   const out = new ArrayBuffer(total)
   const view = new DataView(out)
   const bytes = new Uint8Array(out)
