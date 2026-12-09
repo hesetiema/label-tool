@@ -45,8 +45,8 @@ const props = defineProps<{
   hoverId: string | null
   /** 联动缩放的广播信号；from 等于本视图时忽略，避免自己触发自己 */
   zoomSignal: { scale: number; from: OrthoAxis; nonce: number } | null
-  /** 联动平移的广播信号（世界米），与 zoomSignal 同一套开关 */
-  panSignal: { da: number; db: number; from: OrthoAxis; nonce: number } | null
+  /** 联动平移的广播信号（世界坐标轴米数），与 zoomSignal 同一套开关 */
+  panSignal: { dx: number; dy: number; dz: number; from: OrthoAxis; nonce: number } | null
   tool: Tool
   colorOf: (box: Box3D) => number
   /** 点云着色模式：语义标签存在时可按类别着色 */
@@ -946,7 +946,7 @@ function onMove(e: MouseEvent) {
     const w = toWorld(mx, my)
     const da = w.a - dragStart.wx
     const db = w.b - dragStart.wy
-    const next = JSON.parse(JSON.stringify(dragBoxes)) as Box3D[]
+    const next = cloneBoxes(dragBoxes)
     for (const b of next) shiftInPlane(b, da, db)
     readout = `Δ ${da.toFixed(1)} / ${db.toFixed(1)} m · ${next.length} 个`
     readoutAt = { x: mx, y: my }
@@ -955,7 +955,7 @@ function onMove(e: MouseEvent) {
   }
 
   if (!dragBox) return
-  const start = JSON.parse(JSON.stringify(dragBox)) as Box3D
+  const start = cloneBoxes([dragBox])[0]
   const w = toWorld(mx, my)
 
   if (dragMode === 'move') {
@@ -1039,6 +1039,7 @@ function onEscape(e: KeyboardEvent) {
 }
 
 function endDrag() {
+  if (dragMode === 'none') return
   if (dragMode === 'draw' && draft) {
     const a0 = Math.min(draft.a0, draft.a1)
     const a1 = Math.max(draft.a0, draft.a1)
@@ -1309,12 +1310,14 @@ watch(
     applyLinkedZoom(sig.scale)
   },
 )
-// 联动平移：与缩放同一套规则（谁发起谁不动）
+// 联动平移：按本视图对应的世界轴投影，避免跨平面串轴
 watch(
   () => props.panSignal,
   (sig) => {
     if (!sig || sig.from === props.axis) return
-    applyLinkedPan(sig.da, sig.db)
+    if (props.axis === 'top') applyLinkedPan(sig.dx, sig.dy)
+    else if (props.axis === 'side') applyLinkedPan(sig.dx, sig.dz)
+    else applyLinkedPan(sig.dy, sig.dz)
   },
 )
 watch(
@@ -1326,7 +1329,11 @@ watch(
   },
 )
 watch(
-  () => [props.opacity, props.outlinedBorders, props.showOrientation, props.pointColorBy],
+  () => [props.opacity, props.outlinedBorders, props.showOrientation],
+  () => onAppearanceChange(),
+)
+watch(
+  () => props.pointColorBy,
   () => {
     cloudDirty = true
     onAppearanceChange()

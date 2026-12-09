@@ -312,6 +312,15 @@ export function useTasks(core: StudioCore, deps: TaskDeps) {
    * 是另一个交互子系统；而"单格增删 + 可撤销"已经能回答最常见的问题：
    * 这辆车底下多了一层、那面墙缺了一角。批量笔刷留到占据编辑器成型时再做。
    */
+  /** 记住最近一次点云上的光标坐标：鼠标移去点面板上的「补一格/删一格」时画布会清空 cursor */
+  let lastCursor: { x: number; y: number; z: number } | null = null
+  watch(
+    () => core.cursor.value,
+    (c) => {
+      if (c) lastCursor = { x: c.x, y: c.y, z: c.z }
+    },
+  )
+
   async function paintVoxel(action: 'add' | 'remove', classId?: string): Promise<void> {
     const blobs = deps.blobs()
     const doc = core.doc.value
@@ -320,9 +329,9 @@ export function useTasks(core: StudioCore, deps: TaskDeps) {
       deps.say('还没有占据：先点「生成本帧」')
       return
     }
-    const cursor = core.cursor.value
+    const cursor = core.cursor.value ?? lastCursor
     if (!cursor) {
-      deps.say('光标不在点云上：把鼠标移到点云再试')
+      deps.say('光标不在点云上：先把鼠标移到点云上定位体素再点')
       return
     }
     const frame = currentFrameNumber()
@@ -649,23 +658,22 @@ export function useTasks(core: StudioCore, deps: TaskDeps) {
       core.syncViewer()
     }
   })
-  watch(
-    () => core.docVersion.value,
-    () => {
-      const spec = occTask.value?.spec ?? null
-      if (spec) occSpec.value = spec
-      // 引用变了才丢缓存（撤销/重做会换回来）
-      for (const entry of occEntries.value) {
-        const ref = occRefs.get(entry.frame)
-        if (ref && ref !== entry.ref) occCache.delete(entry.frame)
-        occRefs.set(entry.frame, entry.ref)
-      }
-      if (showOcc.value) void refreshCurrentOcc()
-    },
-  )
+  // 仅当占据任务本身发生变化（如生成/编辑/撤销占据）时才刷新占据层，避免拖框每帧触发重复同步
+  watch(occTask, () => {
+    const spec = occTask.value?.spec ?? null
+    if (spec) occSpec.value = spec
+    // 引用变了才丢缓存（撤销/重做会换回来）
+    for (const entry of occEntries.value) {
+      const ref = occRefs.get(entry.frame)
+      if (ref && ref !== entry.ref) occCache.delete(entry.frame)
+      occRefs.set(entry.frame, entry.ref)
+    }
+    if (showOcc.value) void refreshCurrentOcc()
+  })
   watch(
     () => core.doc.value?.sampleId ?? '',
     () => {
+      lastCursor = null
       resetOccCache()
       issues.value = []
       lastCheck.value = null

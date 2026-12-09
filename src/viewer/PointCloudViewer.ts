@@ -110,6 +110,26 @@ export interface OccupancyLayerOptions {
   colorOf?: (classId: string, classIndex: number) => number
 }
 
+const groundMaskCache = new WeakMap<Float32Array, Uint8Array>()
+const pickNdc = new THREE.Vector2()
+const pickRaycaster = new THREE.Raycaster()
+const pickZAxis = new THREE.Vector3(0, 0, 1)
+const pickPos = new THREE.Vector3()
+const pickUnitScale = new THREE.Vector3(1, 1, 1)
+const pickHalf = new THREE.Vector3()
+const pickNegHalf = new THREE.Vector3()
+const pickBox3 = new THREE.Box3()
+const pickLocalRay = new THREE.Ray()
+
+function cachedGroundMask(positions: Float32Array): Uint8Array {
+  let mask = groundMaskCache.get(positions)
+  if (!mask) {
+    mask = segmentGround(positions).mask
+    groundMaskCache.set(positions, mask)
+  }
+  return mask
+}
+
 export class PointCloudViewer {
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
@@ -268,7 +288,7 @@ export class PointCloudViewer {
 
     const iso = this.appearance.isolateBounds
     if (this.appearance.hideGround || iso) {
-      const mask = this.appearance.hideGround ? segmentGround(cloud.positions).mask : null
+      const mask = this.appearance.hideGround ? cachedGroundMask(cloud.positions) : null
       const isoR2 = iso ? iso.radius * iso.radius : Infinity
       const count = Math.floor(cloud.positions.length / 3)
       const keepIdx: number[] = []
@@ -1044,25 +1064,24 @@ export class PointCloudViewer {
   pickBox(clientX: number, clientY: number, boxes: Box3D[]): string | null {
     const rect = this.renderer.domElement.getBoundingClientRect()
     if (!rect.width || !rect.height) return null
-    const ndc = new THREE.Vector2(
+    pickNdc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     )
-    const raycaster = new THREE.Raycaster()
-    raycaster.setFromCamera(ndc, this.camera)
+    pickRaycaster.setFromCamera(pickNdc, this.camera)
 
     let best: { id: string; dist: number } | null = null
-    const half = new THREE.Vector3()
     for (const box of boxes) {
-      tmpQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), box.yaw)
-      tmpMatrix
-        .compose(new THREE.Vector3(box.position.x, box.position.y, box.position.z), tmpQuat, new THREE.Vector3(1, 1, 1))
-        .invert()
-      const localRay = raycaster.ray.clone().applyMatrix4(tmpMatrix)
-      half.set(box.scale.x / 2, box.scale.y / 2, box.scale.z / 2)
-      const hit = localRay.intersectBox(new THREE.Box3(half.clone().negate(), half.clone()), tmpVec)
+      tmpQuat.setFromAxisAngle(pickZAxis, box.yaw)
+      pickPos.set(box.position.x, box.position.y, box.position.z)
+      tmpMatrix.compose(pickPos, tmpQuat, pickUnitScale).invert()
+      pickLocalRay.copy(pickRaycaster.ray).applyMatrix4(tmpMatrix)
+      pickHalf.set(box.scale.x / 2, box.scale.y / 2, box.scale.z / 2)
+      pickNegHalf.copy(pickHalf).negate()
+      pickBox3.set(pickNegHalf, pickHalf)
+      const hit = pickLocalRay.intersectBox(pickBox3, tmpVec)
       if (!hit) continue
-      const dist = localRay.origin.distanceTo(hit)
+      const dist = pickLocalRay.origin.distanceTo(hit)
       if (!best || dist < best.dist) best = { id: box.id, dist }
     }
     return best?.id ?? null

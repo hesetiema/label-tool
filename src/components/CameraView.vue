@@ -220,6 +220,8 @@ function onMove(e: MouseEvent) {
   }
   if (next !== emittedHover) {
     emittedHover = next
+    // draw() 已按 localHover 画完，先同步 drawnHover，避免 props.hoverId 回流触发第二次全画布重绘
+    drawnHover = next
     emit('hover', next)
   }
 }
@@ -231,6 +233,7 @@ function onLeave() {
   }
   if (emittedHover !== null) {
     emittedHover = null
+    drawnHover = null
     emit('hover', null)
   }
 }

@@ -228,7 +228,7 @@ export function createStudioCore() {
    */
   const linkPan = ref(false)
   /** 平移量用世界米而不是像素：三视图尺寸不同（三联 / 最大化），像素不可比 */
-  const orthoPan = ref<{ da: number; db: number; from: OrthoAxis; nonce: number } | null>(null)
+  const orthoPan = ref<{ dx: number; dy: number; dz: number; from: OrthoAxis; nonce: number } | null>(null)
   let panNonce = 0
 
   // 切帧后旧的悬停目标多半已经不在这帧了：直接清掉，否则光晕会停在鼠标早已离开的位置
@@ -514,7 +514,11 @@ export function createStudioCore() {
     if (!linkPan.value) return
     if (!Number.isFinite(da) || !Number.isFinite(db)) return
     if (Math.abs(da) < 1e-4 && Math.abs(db) < 1e-4) return
-    orthoPan.value = { da, db, from, nonce: ++panNonce }
+    // 把发起视图的平面位移还原为世界轴位移，避免 Top(x/y) 平移把 Side(x/z)/Front(y/z) 串轴
+    const dx = from === 'top' || from === 'side' ? da : 0
+    const dy = from === 'top' ? db : from === 'front' ? da : 0
+    const dz = from === 'side' || from === 'front' ? db : 0
+    orthoPan.value = { dx, dy, dz, from, nonce: ++panNonce }
   }
 
   /** 统一的取色入口：3D 视口、正交视图、对象列表、相机投影都调它 */
