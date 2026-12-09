@@ -246,8 +246,10 @@ export function createIndexedDbStore(): StudioStore {
       if (!head) return null
       const tasks: Partial<Record<TaskKey, unknown>> = {}
       const store = tx.objectStore(STORE_TASKS)
-      for (const task of head.tasks) {
-        const payload = await idbRequest(store.get(taskKey(sampleId, task)))
+      const payloads = await Promise.all(
+        head.tasks.map(async (task) => [task, await idbRequest(store.get(taskKey(sampleId, task)))] as const),
+      )
+      for (const [task, payload] of payloads) {
         if (payload !== undefined) tasks[task] = payload
       }
       // 读事务要等它自己完成再关连接，否则快照可能被中断
@@ -392,8 +394,11 @@ export function createIndexedDbStore(): StudioStore {
   const blobs: BlobStore = {
     async put(key, buf) {
       const conn = await db()
-      const tx = conn.transaction(STORE_BLOBS, 'readwrite')
-      tx.objectStore(STORE_BLOBS).put({ data: buf, bytes: buf.byteLength, savedAt: Date.now() }, key)
+      const now = Date.now()
+      const tx = conn.transaction([STORE_BLOBS, STORE_USAGE], 'readwrite')
+      tx.objectStore(STORE_BLOBS).put({ data: buf, bytes: buf.byteLength, savedAt: now }, key)
+      // 元信息同步写进轻量 usage 表，list() 只需 openKeyCursor + 扫 usage，避免把 GB 级 buffer 读进内存
+      tx.objectStore(STORE_USAGE).put({ at: now, hits: 0, bytes: buf.byteLength, savedAt: now }, key)
       await txDone(tx)
     },
     async get(key) {
@@ -453,30 +458,9 @@ export function createIndexedDbStore(): StudioStore {
       const store = tx.objectStore(STORE_BLOBS)
       const usageStore = tx.objectStore(STORE_USAGE)
       const range = prefix ? IDBKeyRange.bound(prefix, `${prefix}\uffff`) : null
-      const cursorReq = range ? store.openCursor(range) : store.openCursor()
-      const out: BlobMeta[] = []
-      await new Promise<void>((resolve, reject) => {
-        cursorReq.onsuccess = () => {
-          const cursor = cursorReq.result
-          if (!cursor) {
-            resolve()
-            return
-          }
-          const rec = cursor.value as { bytes?: number; savedAt?: number; data?: ArrayBuffer }
-          out.push({
-            key: String(cursor.primaryKey),
-            // 旧记录没有 bytes 字段，用 buffer 长度兜底
-            bytes: rec.bytes ?? rec.data?.byteLength ?? 0,
-            savedAt: rec.savedAt ?? 0,
-          })
-          cursor.continue()
-        }
-        cursorReq.onerror = () => reject(cursorReq.error ?? new Error('枚举 blob 失败'))
-      })
 
-      // 合并使用时间与命中次数。没有记录的老键退回 savedAt —— 它至少是"写入时间"，
-      // 比 0（永不过期）更接近真相，也让升级前的缓存能正常参与淘汰。
-      const usageMap = new Map<string, { at: number; hits: number }>()
+      // 先扫轻量 usage 表拿到 {at, hits, bytes, savedAt}
+      const usageMap = new Map<string, { at: number; hits: number; bytes?: number; savedAt?: number }>()
       const usageReq = range ? usageStore.openCursor(range) : usageStore.openCursor()
       await new Promise<void>((resolve, reject) => {
         usageReq.onsuccess = () => {
@@ -485,25 +469,76 @@ export function createIndexedDbStore(): StudioStore {
             resolve()
             return
           }
-          const rec = cursor.value as { at?: number; hits?: number } | number | undefined
+          const rec = cursor.value as
+            | { at?: number; hits?: number; bytes?: number; savedAt?: number }
+            | number
+            | undefined
           // v3 早期记录只存了数字或 `{at}`：都当作"命中 0 次"
           if (typeof rec === 'number') usageMap.set(String(cursor.primaryKey), { at: rec, hits: 0 })
           else if (rec && typeof rec.at === 'number') {
             usageMap.set(String(cursor.primaryKey), {
               at: rec.at,
               hits: Number.isFinite(rec.hits) ? (rec.hits as number) : 0,
+              ...(typeof rec.bytes === 'number' ? { bytes: rec.bytes } : {}),
+              ...(typeof rec.savedAt === 'number' ? { savedAt: rec.savedAt } : {}),
             })
           }
           cursor.continue()
         }
         usageReq.onerror = () => reject(usageReq.error ?? new Error('枚举使用时间失败'))
       })
+
+      // 对主 blobs 表只用 openKeyCursor 枚举键，不把 ArrayBuffer 反序列化进 JS 堆
+      const keys: string[] = []
+      const keyReq = range ? store.openKeyCursor(range) : store.openKeyCursor()
+      await new Promise<void>((resolve, reject) => {
+        keyReq.onsuccess = () => {
+          const cursor = keyReq.result
+          if (!cursor) {
+            resolve()
+            return
+          }
+          keys.push(String(cursor.primaryKey))
+          cursor.continue()
+        }
+        keyReq.onerror = () => reject(keyReq.error ?? new Error('枚举 blob 失败'))
+      })
+
+      // 仅对升级前缺少 bytes 元信息的老记录回退读取主表
+      const legacyKeys = keys.filter((k) => usageMap.get(k)?.bytes === undefined)
+      const legacyMeta = new Map<string, { bytes: number; savedAt: number }>()
+      if (legacyKeys.length) {
+        const recs = await Promise.all(
+          legacyKeys.map(async (k) => {
+            const rec = (await idbRequest(store.get(k))) as
+              | { bytes?: number; savedAt?: number; data?: ArrayBuffer }
+              | undefined
+            return [k, rec] as const
+          }),
+        )
+        for (const [k, rec] of recs) {
+          if (!rec) continue
+          legacyMeta.set(k, {
+            bytes: rec.bytes ?? rec.data?.byteLength ?? 0,
+            savedAt: rec.savedAt ?? 0,
+          })
+        }
+      }
       await txDone(tx)
 
-      for (const meta of out) {
-        const usage = usageMap.get(meta.key)
-        meta.lastUsedAt = Math.max(meta.savedAt, usage?.at ?? 0)
-        meta.hits = usage?.hits ?? 0
+      const out: BlobMeta[] = []
+      for (const key of keys) {
+        const usage = usageMap.get(key)
+        const fallback = legacyMeta.get(key)
+        const bytes = usage?.bytes ?? fallback?.bytes ?? 0
+        const savedAt = usage?.savedAt ?? fallback?.savedAt ?? 0
+        out.push({
+          key,
+          bytes,
+          savedAt,
+          lastUsedAt: Math.max(savedAt, usage?.at ?? 0),
+          hits: usage?.hits ?? 0,
+        })
       }
       return out
     },
@@ -513,7 +548,7 @@ export function createIndexedDbStore(): StudioStore {
      * 不存在的键跳过：可能刚被清扫掉，给一个不存在的键记时间毫无意义。
      *
      * 【为什么要先 get 再 put】IndexedDB 没有"字段自增"，命中次数只能读改写。
-     * 一条记录只有 {at, hits} 两个数字，读的代价可以忽略；
+     * 一条记录只有几个数字，读的代价可以忽略；
      * 这也是当初把元数据从 blobs 里拆出来的原因（那边一条是 1.8MB 的 buffer）。
      */
     async touchMany(keys, at = Date.now()) {
@@ -522,13 +557,31 @@ export function createIndexedDbStore(): StudioStore {
       const tx = conn.transaction([STORE_BLOBS, STORE_USAGE], 'readwrite')
       const blobs = tx.objectStore(STORE_BLOBS)
       const usage = tx.objectStore(STORE_USAGE)
+      const checks = await Promise.all(
+        keys.map(async (key) => {
+          const exists = await idbRequest(blobs.count(key))
+          if (!exists) return null
+          const prev = (await idbRequest(usage.get(key))) as
+            | { hits?: number; bytes?: number; savedAt?: number }
+            | number
+            | undefined
+          return { key, prev }
+        }),
+      )
       let touched = 0
-      for (const key of keys) {
-        const exists = await idbRequest(blobs.count(key))
-        if (!exists) continue
-        const prev = (await idbRequest(usage.get(key))) as { hits?: number } | number | undefined
-        const hits = typeof prev === 'number' ? 0 : (prev?.hits ?? 0)
-        usage.put({ at, hits: hits + 1 }, key)
+      for (const item of checks) {
+        if (!item) continue
+        const prevObj = typeof item.prev === 'object' && item.prev !== null ? item.prev : undefined
+        const hits = prevObj?.hits ?? 0
+        usage.put(
+          {
+            ...(prevObj?.bytes !== undefined ? { bytes: prevObj.bytes } : {}),
+            ...(prevObj?.savedAt !== undefined ? { savedAt: prevObj.savedAt } : {}),
+            at,
+            hits: hits + 1,
+          },
+          item.key,
+        )
         touched++
       }
       await txDone(tx)

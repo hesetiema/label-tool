@@ -71,11 +71,16 @@ export function sortCloudFiles<T extends { name: string }>(files: T[]): T[] {
  */
 export function pairLocalFiles(files: File[]): LocalFilePair[] {
   const clouds = sortCloudFiles(files.filter((f) => CLOUD_FILE_RE.test(f.name)))
-  const jsons = files.filter((f) => /\.json$/i.test(f.name))
+  const jsonByStem = new Map<string, File>()
+  for (const f of files) {
+    if (!/\.json$/i.test(f.name)) continue
+    const stem = f.name.replace(/\.json$/i, '')
+    if (!jsonByStem.has(stem)) jsonByStem.set(stem, f)
+  }
   return clouds.map((cloud) => {
     // 标注按「去掉点云扩展名」的文件名匹配：000970.pcd ↔ 000970.json
     const stem = cloud.name.replace(CLOUD_FILE_RE, '')
-    const labels = jsons.find((j) => j.name.replace(/\.json$/i, '') === stem)
+    const labels = jsonByStem.get(stem)
     return labels ? { cloud, labels } : { cloud }
   })
 }

@@ -117,6 +117,7 @@ function tally(plan: GcPlan, v: GcVerdict): void {
 export function planBlobGc(input: GcInput): GcPlan {
   const livePayload = new Set([...input.livePayloadRefs].filter(isPayloadRef))
   const datasets = [...new Set(input.liveDatasetKeys)].filter(Boolean)
+  const datasetSet = new Set(datasets)
   const legacyPrefixes = datasets.map(legacyFramePrefix)
   const plan: GcPlan = { verdicts: [], remove: [], keepBytes: 0, removeBytes: 0, byReason: {} }
 
@@ -131,7 +132,7 @@ export function planBlobGc(input: GcInput): GcPlan {
         reason = keep ? 'live-payload' : 'dead-payload'
         break
       case 'frames':
-        keep = !!datasetKey && datasets.includes(datasetKey)
+        keep = !!datasetKey && datasetSet.has(datasetKey)
         reason = keep ? 'live-dataset' : 'evicted-dataset'
         break
       case 'legacy':
