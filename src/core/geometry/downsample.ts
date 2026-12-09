@@ -39,9 +39,9 @@ export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleR
   const hasIntensity = !!cloud.intensity
   const hasLabel = !!cloud.labels
   const hasInstance = !!cloud.instances
-  // key 用整数三元组拼成字符串；值是格内所有点的累加，最后求平均作为代表点
+  // 常规范围 [-65536, 65535] 内打包为 53 位安全整数键，避免百万点云分配百万字符串；超范围回退字符串键
   const buckets = new Map<
-    string,
+    number | string,
     {
       sx: number
       sy: number
@@ -57,12 +57,19 @@ export function voxelDownsample(cloud: PointCloud, voxelSize = 0.3): DownsampleR
       n: number
     }
   >()
+  const invVoxel = 1 / voxelSize
 
   for (let i = 0; i < cloud.count; i++) {
     const x = cloud.positions[i * 3]
     const y = cloud.positions[i * 3 + 1]
     const z = cloud.positions[i * 3 + 2]
-    const key = `${Math.floor(x / voxelSize)},${Math.floor(y / voxelSize)},${Math.floor(z / voxelSize)}`
+    const ix = Math.floor(x * invVoxel)
+    const iy = Math.floor(y * invVoxel)
+    const iz = Math.floor(z * invVoxel)
+    const key: number | string =
+      ix >= -65536 && ix < 65536 && iy >= -65536 && iy < 65536 && iz >= -65536 && iz < 65536
+        ? ((ix + 65536) * 131072 + (iy + 65536)) * 131072 + (iz + 65536)
+        : `${ix},${iy},${iz}`
     let b = buckets.get(key)
     if (!b) {
       b = {

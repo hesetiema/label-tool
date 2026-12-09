@@ -27,8 +27,9 @@ export interface ClusterBoxResult {
   yaw: number
 }
 
-function cellKey(ix: number, iy: number, iz: number): string {
-  return `${ix},${iy},${iz}`
+/** 把相对整数栅格坐标打包成 53 位安全整数键（局部 15m 范围内绝对值远小于 2^16），避免 BFS 中分配数十万字符串 */
+function cellKey(ix: number, iy: number, iz: number): number {
+  return ((ix + 65536) * 131072 + (iy + 65536)) * 131072 + (iz + 65536)
 }
 
 /**
@@ -70,7 +71,10 @@ export function clusterAndFitBox(
   const sz0 = positions[bestIdx * 3 + 2]
   const maxRangeSq = 15 * 15
   const invCell = 1 / tolerance
-  const grid = new Map<string, number[]>()
+  const ix0 = Math.floor(sx0 * invCell)
+  const iy0 = Math.floor(sy0 * invCell)
+  const iz0 = Math.floor(sz0 * invCell)
+  const grid = new Map<number, number[]>()
 
   for (let i = 0; i < count; i++) {
     if (groundMask && groundMask[i] === 1) continue
@@ -82,7 +86,7 @@ export function clusterAndFitBox(
     const dz = z - sz0
     if (dx * dx + dy * dy + dz * dz > maxRangeSq) continue
 
-    const key = cellKey(Math.floor(x * invCell), Math.floor(y * invCell), Math.floor(z * invCell))
+    const key = cellKey(Math.floor(x * invCell) - ix0, Math.floor(y * invCell) - iy0, Math.floor(z * invCell) - iz0)
     let bucket = grid.get(key)
     if (!bucket) {
       bucket = []
@@ -93,7 +97,8 @@ export function clusterAndFitBox(
 
   // 3. BFS 连通域扩张
   const tolSq = tolerance * tolerance
-  const visited = new Set<number>([bestIdx])
+  const visited = new Uint8Array(count)
+  visited[bestIdx] = 1
   const queue: number[] = [bestIdx]
   let head = 0
 
@@ -102,9 +107,9 @@ export function clusterAndFitBox(
     const cx = positions[cur * 3]
     const cy = positions[cur * 3 + 1]
     const cz = positions[cur * 3 + 2]
-    const ix = Math.floor(cx * invCell)
-    const iy = Math.floor(cy * invCell)
-    const iz = Math.floor(cz * invCell)
+    const ix = Math.floor(cx * invCell) - ix0
+    const iy = Math.floor(cy * invCell) - iy0
+    const iz = Math.floor(cz * invCell) - iz0
 
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
@@ -112,12 +117,12 @@ export function clusterAndFitBox(
           const bucket = grid.get(cellKey(ix + dx, iy + dy, iz + dz))
           if (!bucket) continue
           for (const nb of bucket) {
-            if (visited.has(nb)) continue
+            if (visited[nb]) continue
             const ndx = positions[nb * 3] - cx
             const ndy = positions[nb * 3 + 1] - cy
             const ndz = positions[nb * 3 + 2] - cz
             if (ndx * ndx + ndy * ndy + ndz * ndz <= tolSq) {
-              visited.add(nb)
+              visited[nb] = 1
               queue.push(nb)
               if (queue.length >= maxPoints) break
             }

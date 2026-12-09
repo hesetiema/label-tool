@@ -158,11 +158,13 @@ function clipConvex(subject: Pt[], clip: Pt[]): Pt[] {
  * 这是自动驾驶领域最常用的框匹配度量（KITTI 评测也是 BEV IoU）。
  */
 export function bevIoU(a: Box3D, b: Box3D): number {
-  const inter = clipConvex(boxBevCorners(a), boxBevCorners(b))
+  const cornersA = boxBevCorners(a)
+  const cornersB = boxBevCorners(b)
+  const inter = clipConvex(cornersA, cornersB)
   if (inter.length < 3) return 0
   const interArea = polygonArea(inter)
-  const areaA = polygonArea(boxBevCorners(a))
-  const areaB = polygonArea(boxBevCorners(b))
+  const areaA = polygonArea(cornersA)
+  const areaB = polygonArea(cornersB)
   const union = areaA + areaB - interArea
   return union > 1e-9 ? interArea / union : 0
 }
@@ -198,11 +200,48 @@ export function matchBoxes(
   pred: Box3D[],
   threshold = 0.5,
 ): { matched: MatchPair[]; missed: Box3D[]; spurious: Box3D[] } {
+  const prep = (b: Box3D) => {
+    const corners = boxBevCorners(b)
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity
+    for (const p of corners) {
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+    return {
+      corners,
+      area: polygonArea(corners),
+      minX,
+      maxX,
+      minY,
+      maxY,
+      zLo: b.position.z - b.scale.z / 2,
+      zHi: b.position.z + b.scale.z / 2,
+    }
+  }
+  const gtPrep = gt.map(prep)
+  const predPrep = pred.map(prep)
+
   const candidates: { gi: number; pi: number; iou: number; planar: number }[] = []
   for (let gi = 0; gi < gt.length; gi++) {
+    const g = gtPrep[gi]
     for (let pi = 0; pi < pred.length; pi++) {
-      const planar = bevIoU(gt[gi], pred[pi])
-      const iou = boxIoU3D(gt[gi], pred[pi])
+      const p = predPrep[pi]
+      // 2D AABB 快速剔除：无重叠直接跳过多边形裁剪
+      if (g.maxX < p.minX || p.maxX < g.minX || g.maxY < p.minY || p.maxY < g.minY) continue
+      const inter = clipConvex(g.corners, p.corners)
+      if (inter.length < 3) continue
+      const interArea = polygonArea(inter)
+      const unionArea = g.area + p.area - interArea
+      const planar = unionArea > 1e-9 ? interArea / unionArea : 0
+      if (planar <= 0) continue
+      const zOverlap = Math.max(0, Math.min(g.zHi, p.zHi) - Math.max(g.zLo, p.zLo))
+      const zUnion = Math.max(g.zHi, p.zHi) - Math.min(g.zLo, p.zLo)
+      const iou = zUnion > 1e-9 ? planar * (zOverlap / zUnion) : 0
       if (iou >= threshold) candidates.push({ gi, pi, iou, planar })
     }
   }
