@@ -193,6 +193,7 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
       trackId: 'trk-lead-car',
       category: 'vehicle.car',
       isRigid: true,
+      reviewState: 'pending',
       canonicalSize: [4.65, 1.92, 1.56],
       keyframes: [
         {
@@ -220,6 +221,7 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
       trackId: 'trk-parked-truck',
       category: 'vehicle.truck',
       isRigid: true,
+      reviewState: 'pending',
       canonicalSize: [7.6, 2.48, 3.05],
       keyframes: [
         {
@@ -247,6 +249,7 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
       trackId: 'trk-occluded-ped',
       category: 'vru.pedestrian',
       isRigid: false,
+      reviewState: 'pending',
       canonicalSize: [0.72, 0.7, 1.72],
       keyframes: [
         {
@@ -286,6 +289,7 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
       trackId: 'trk-left-cyclist',
       category: 'vru.cyclist',
       isRigid: false,
+      reviewState: 'pending',
       canonicalSize: [1.85, 0.76, 1.66],
       keyframes: [
         {
@@ -435,6 +439,7 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
       trackId: 'trk-hw-lead',
       category: 'vehicle.car',
       isRigid: true,
+      reviewState: 'accepted',
       canonicalSize: [4.75, 1.9, 1.52],
       keyframes: [
         {
@@ -518,6 +523,7 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
       trackId: 'trk-synth-truck',
       category: 'vehicle.truck',
       isRigid: true,
+      reviewState: 'pending',
       // Deliberate spec violation: width 3.45m > max 3.1m to showcase 1-click Ontology clamp fix!
       canonicalSize: [8.2, 3.45, 3.1],
       keyframes: [

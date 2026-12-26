@@ -50,10 +50,12 @@ export function visibilityAtTimestamp(
 export function materializeFrameBoxes(
   world: WorldState4D,
   timestampMs: number,
+  includeRejected = false,
 ): MaterializedBox4D[] {
   const out: MaterializedBox4D[] = []
 
   for (const track of Object.values(world.dynamicTracks)) {
+    if (!includeRejected && track.reviewState === 'rejected') continue
     const kfs = [...track.keyframes].sort((a, b) => a.timestampMs - b.timestampMs)
     if (kfs.length === 0) continue
 
@@ -79,6 +81,7 @@ export function materializeFrameBoxes(
         visibility,
         confidence: exact.confidence,
         source: exact.source,
+        reviewState: track.reviewState ?? exact.reviewState,
         velocityMps: Number(speed.toFixed(2)),
         velocityVec: vel,
         attributes: { ...exact.attributes },
@@ -121,6 +124,7 @@ export function materializeFrameBoxes(
       visibility,
       confidence: Number((prev.confidence * (1 - t) + next.confidence * t).toFixed(3)),
       source: 'interpolated',
+      reviewState: track.reviewState,
       velocityMps: Number(speed.toFixed(2)),
       velocityVec,
       attributes: t < 0.5 ? { ...prev.attributes } : { ...next.attributes },
@@ -250,20 +254,36 @@ export function applyCommandOps(
             category: cat,
             isRigid: catRule?.isRigid ?? true,
             canonicalSize: [...op.keyframe.size],
-            keyframes: [op.keyframe],
+            keyframes: [
+              {
+                ...op.keyframe,
+                reviewState: op.keyframe.reviewState ?? (op.keyframe.source === 'human_edit' ? 'modified' : 'pending'),
+              },
+            ],
             visibilitySpans: [],
+            reviewState:
+              op.keyframe.reviewState ??
+              (op.keyframe.source === 'human_edit' ? 'modified' : 'pending'),
           }
           next.world.dynamicTracks[op.trackId] = track
         } else {
           if (op.category) track.category = op.category
+          const isHumanEdit = op.keyframe.source === 'human_edit'
+          const nextKf: TrackKeyframe = {
+            ...op.keyframe,
+            reviewState: op.keyframe.reviewState ?? (isHumanEdit ? 'modified' : track.reviewState),
+          }
           const existingIdx = track.keyframes.findIndex(
             (k) => Math.abs(k.timestampMs - op.keyframe.timestampMs) <= 1,
           )
           if (existingIdx >= 0) {
-            track.keyframes[existingIdx] = op.keyframe
+            track.keyframes[existingIdx] = nextKf
           } else {
-            track.keyframes.push(op.keyframe)
+            track.keyframes.push(nextKf)
             track.keyframes.sort((a, b) => a.timestampMs - b.timestampMs)
+          }
+          if (isHumanEdit) {
+            track.reviewState = 'modified'
           }
           if (track.isRigid) {
             track.canonicalSize = [...op.keyframe.size]
@@ -295,6 +315,9 @@ export function applyCommandOps(
           }
           if (op.visibilitySpans) {
             track.visibilitySpans = [...op.visibilitySpans]
+          }
+          if (track.reviewState === 'pending' || track.reviewState === 'accepted') {
+            track.reviewState = 'modified'
           }
         }
         break
@@ -373,6 +396,28 @@ export function applyCommandOps(
         next.issueResolutions[op.issueId] = op.resolution
         break
       }
+
+      case 'REVIEW_PRELABEL_TRACK': {
+        const track = next.world.dynamicTracks[op.trackId]
+        if (track) {
+          track.reviewState = op.decision
+          if (op.decision === 'rejected') {
+            track.rejectReasonCode = op.reasonCode ?? 'PRELABEL_FALSE_POSITIVE'
+            track.keyframes = track.keyframes.map((kf) => ({
+              ...kf,
+              reviewState: 'rejected',
+            }))
+          } else {
+            track.rejectReasonCode = undefined
+            track.keyframes = track.keyframes.map((kf) => ({
+              ...kf,
+              confidence: 1.0,
+              reviewState: 'accepted',
+            }))
+          }
+        }
+        break
+      }
     }
   }
 
@@ -408,6 +453,8 @@ function opConflictKey(op: CommandOp): string {
       return `occ:${op.patch.frameIdx}:${op.patch.patchId}`
     case 'RESOLVE_RESIDUAL_ISSUE':
       return `issue:${op.issueId}`
+    case 'REVIEW_PRELABEL_TRACK':
+      return `track:${op.trackId}:review`
   }
 }
 

@@ -87,8 +87,9 @@ export function evaluateQualityGate(params: EvaluateGateParams): GateReport {
   let confCount = 0
   let cleanTracks = 0
 
-  // 3, 4, 5, 6: Dynamic 4D Track inspections
+  // 3, 4, 5, 6: Dynamic 4D Track inspections (skip rejected prelabels so false positives clear cleanly)
   for (const track of tracks) {
+    if (track.reviewState === 'rejected') continue
     let trackClean = true
     const rule = ontology.categories[track.category]
     const kfs = [...track.keyframes].sort((a, b) => a.timestampMs - b.timestampMs)
@@ -181,7 +182,7 @@ export function evaluateQualityGate(params: EvaluateGateParams): GateReport {
       }
 
       // Low confidence residual check
-      if (kf.source === 'ai_auto' && kf.confidence < 0.78) {
+      if (kf.source === 'ai_auto' && kf.confidence < 0.78 && track.reviewState !== 'accepted') {
         trackClean = false
         issues.push({
           issueId: `issue-conf-${track.trackId}-${kf.timestampMs}`,
@@ -191,16 +192,13 @@ export function evaluateQualityGate(params: EvaluateGateParams): GateReport {
           timestampMs: kf.timestampMs,
           targetRef: { domain: 'track', id: track.trackId },
           worldAnchor: kf.poseWorld.position,
-          message: `预标低置信残差: ${track.trackId} (${rule.displayName}) @ ${kf.timestampMs}ms 置信度 ${(kf.confidence * 100).toFixed(0)}%，需人工确认`,
+          message: `预标低置信残差: ${track.trackId} (${rule.displayName}) @ ${kf.timestampMs}ms 置信度 ${(kf.confidence * 100).toFixed(0)}%，需人工接受/修改/拒绝`,
           suggestedOps: [
             {
-              op: 'UPSERT_TRACK_KEYFRAME',
+              op: 'REVIEW_PRELABEL_TRACK',
               trackId: track.trackId,
-              keyframe: {
-                ...kf,
-                source: 'human_edit',
-                confidence: 1.0,
-              },
+              decision: 'accepted',
+              actorId: 'human_reviewer',
             },
           ],
         })

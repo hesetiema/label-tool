@@ -204,3 +204,64 @@ label-tool/
   - 将 L2 预标接口与 Ray/K8s 上的真实离线 4D 检测/跟踪模型、3DGS 重建容器与 VLM 服务通过异步任务队列（Temporal / Redis Streams）对接；接入 MCAP/Lance 分片流式读取。
 - **Phase 3（大规模多租户与车云 OTA 联动）**：
   - 引入供应商多租户 RBAC 隔离、对象存储签名直传、H3 全球地理网格索引库以及车端动态触发器配置中心下发接口。
+
+---
+
+## 8. 主流自动驾驶标注平台架构对标与前端四象限演进
+
+### 8.1 五层能力对标：已有基座 vs. 增量吸收点
+
+| 架构域 | 当前 v2.0 已有能力 | 主流平台最值得吸收的增量设计 |
+|---|---|---|
+| **① 数据接入与存储** | 原始流只读零拷贝、不可变 `calib_id` 绑定、可版本化 `AnnotationCommit` 覆盖层、SHA-256 CAS | **异步传感器时间同步模型 (`SensorSyncFrame`)**：实测 Argoverse 2 9 路相机首帧存在 5–42 ms 相位偏移，必须记录各传感器原始时间戳并支持基于 `egoPose` 的运动补偿；同一段原始 Clip 在重标定产生新 `calib_id` 后可挂载平行覆盖层而不复制原件。 |
+| **② 标注资产** | SemVer 不可变 `OntologySpec` + 模型注册表 | **声明式 `ProjectProfile` 配置包**：将 `gateEngine.ts` 中硬编码的离地高度、置信度、航向跳变与自动放行阈值抽离为 `Ontology + GatePolicy + SensorLayout + PrelabelMapping` 配置包，真正做到“换项目只换配置”。 |
+| **③ 标注引擎** | 4D 对象中心模型 `DynamicTrack4D`（`trackId` + 稀疏关键帧 + 生命周期 + 静态车道拓扑） | **同一 `trackId` 联合挂载 3D 与多路相机 2D 几何**：每个对象支持三种 2D 来源态——`projected`（3D 自动投影）/ `projected_plus_offset`（畸变边缘微调）/ `vision_only`（百米外无激光点纯视觉目标），默认 3D 为单一事实源。 |
+| **④ 任务与质量** | 工作单元 `WorkTask`、TTL 租约、驳回新 `attempt`、金标盲测字段、双时态审计 | **长 Clip 时间切片（带 Overlap 帧缝合）+ 任务域拆单并行**；**双标盲评共识指标**（BEV 旋转框 IoU、检测 F1、Cohen's κ）；**标注员分维度能力画像驱动动态抽检率**（熟练员低抽检、新人高抽检）。 |
+| **⑤ 交付与回流** | `DatasetRelease` 四元组锁定、`GeoCell × TripId` 时空防泄露、L4 双速闭环 | **ASAM OpenLABEL 1.0 作为对外交换真值源**（下游 COCO / KITTI / nuScenes / VLA JSONL 均为无状态适配器）；**返修差量导出 `Diff(auto/prelabel, verified/main)`**，直接将 accepted / modified / rejected / human_added 差量样本回流再训离线教师预标模型。 |
+
+### 8.2 前端四象限切分（独立可嵌入，2D 与 3D 分开迭代）
+
+目标前端包切分为四个职责正交的独立模块：
+
+```text
+packages/
+├── geometry-kernel/     # 【几何内核】零 DOM / 零 Three / 可入 Web Worker
+│                        #   3D OBB、2D 多边形、多路相机畸变投影/反投影、2D CSR 网格、PCA 拟合、聚类吸附
+├── annotator-core/      # 【交互状态机 + 协作同步层】零框架 (TS 纯逻辑)
+│                        #   统一快捷键层、工具状态机、CommandOp Undo/Redo 栈、乐观同步队列与实体级三方合并
+├── annotator-3d/        # 【3D/4D 可嵌入标注器】封装 @scenio/scene-editor (<scene-editor up-axis="z">)
+│                        #   GPU Shader 点云叠加层、合批轨迹、Z 剖切 / 3D 测距 / 残差图钉插件
+└── annotator-2d/        # 【2D 多路环视可嵌入标注器】独立 Canvas2D / WebGL 引擎
+                         #   支持 6/7/9/11 路相机宫格与 2D 框/多边形/车道线编辑
+```
+
+- `annotator-3d` 与 `annotator-2d` **互不依赖**，双方仅订阅同一个 `annotator-core` 实例的 `trackId` 选中态、帧游标和 `CommandOp` 事件流，既支持分开迭代，又能嵌入任意宿主框架。
+
+### 8.3 第一性原理反向取舍
+
+1. **采用「TTL 乐观租约 + 不可变 `CommandOp` 日志 + 实体级三方合并（冲突进仲裁）」，而非重型实时 CRDT（如 Yjs）**：自动驾驶标注是工作单元租约制，无多人同时抢拖同一个 3D 框的刚需；CRDT 的字段级无语义合并容易合成违反物理约束的脏框（例如“卡车尺寸的行人”），且带来 Tombstone 内存开销。
+2. **渲染与交互分开迭代，但底层实体库绝不拆成两套**：2D 与 3D 共享同一 `trackId` 与 `AnnotationCommit` 版本库，避免跨模态 ID 漂移与重复标注。
+
+### 8.4 核心度量收敛原则（三项黄金指标）
+
+在闭环跑通与早期迭代阶段，度量面板只收敛于三项直接反映生产效率与质量的硬指标，界面美化放到最后：
+
+1. **每帧有效耗时（`effectiveSecPerFrame`，s/帧）**：实际处于人工交互/复核会话内的累计有效时长 ÷ 已审核帧总数，直接度量人机协同提效。
+2. **返修率（`reworkRate`，%）**：**已提交复核**的任务中，发生过 QA 驳回并进入返修（`attempt > 1`）的任务占比，直接度量标注规范清晰度与首次通过质量；分母不含尚未开始处理的 `queued` 积压任务，避免积压量稀释该指标。
+3. **一致性（`consistencyScore`，BEV 旋转框 IoU / 检测 F1 / 类别 Cohen's κ）**：预标与终审真值（或双标/金标样本）之间的空间重合度、检出一致率与类别一致性。
+
+### 8.5 闭环度量与返修差量回流的落地映射（v2.0 Phase 1.5）
+
+上述 8.4 的三项指标与“Diff 回流再训”已在内核、服务端与工作台闭环落地，而非仅停留在设计稿：
+
+| 能力 | 代码落点 | 说明 |
+|---|---|---|
+| 预标复核状态机 | `schema.ts` (`PrelabelReviewState`) / `world4d.ts` (`REVIEW_PRELABEL_TRACK`) | 轨迹级 `reviewState: pending / accepted / modified / rejected`；`rejected` 轨迹不再物化进真值框、不计入自动质检；人工编辑 `human_edit` 自动落为 `modified`。 |
+| 旋转框 BEV IoU | `metrics.ts` (`orientedRectBevIoU`) | Sutherland–Hodgman 凸多边形裁剪求精确交集，0°/45°/90° 有解析解单测。 |
+| 一致性综合分 | `metrics.ts` (`computeSnapshotConsistency`) | `0.5·meanBevIoU + 0.3·detectionF1 + 0.2·max(0,κ)`；同 `trackId` 优先、其余贪心最大 IoU 匹配（阈值 0.3）。 |
+| 返修差量抽取 | `metrics.ts` (`extractCorrectionDiff`) | `Diff(auto/prelabel, verified/main)` 输出 `accepted / modified / rejected / human_added` 及 `Δ中心 / Δyaw / BEV IoU`。 |
+| 回流再训注册 | `orchestrator.ts` (`runFeedbackRetrainFromDiffs`) | 汇总有差量的 Clip 生成不可变 `PrelabelFeedbackBatch`，注册下一版 `teacher_4d` 模型（`immutableDigest` 由差量哈希派生）并写 `flywheel_feedback` 审计。 |
+| 重跑预标注 | `orchestrator.ts` (`runPrelabelForClip`) | 用最新教师模型重跑原 Clip；重开同一 `WorkTask` 时沿用已累计的 `activeDurationMs / framesReviewedCount / attempt / reviewHistory`，三项指标不因飞轮回流而清零。 |
+| 三项核心度量 | `orchestrator.ts` (`getCoreLoopMetrics`) / `App.vue` / `FlywheelGovernanceView.vue` | 顶部状态条与飞轮治理页 KPI 只保留这三项；`pendingPrelabelTracks` 与 `feedbackBatchesCount` 作为辅助计数。 |
+| REST 接口 | `apps/server` → `POST /api/clips/:clipId/prelabel`、`POST /api/flywheel/retrain-prelabel` | 响应附带最新 `coreMetrics` / `bootstrap`；`feedback_batches` 表随 SQLite 一同持久化。 |
+| 工作台交互 | `StudioRightPanel.vue` / `SceneViewport4D.vue` | 选中轨迹支持 `A` 接受 / `X` 拒绝 / 人工拖拽即 `modified`；`tracks` 面板可一键“重跑预标注”。 |

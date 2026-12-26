@@ -6,6 +6,7 @@ import {
   type ClipCostLedger,
   type ClipManifest,
   type CommandOp,
+  type CoreLoopMetrics,
   type DatasetRelease,
   type EvalFailureSlice,
   type FleetTriggerRule,
@@ -15,6 +16,7 @@ import {
   type OccupancyVoxel,
   type OntologySpec,
   type PlatformOverviewMetrics,
+  type PrelabelFeedbackBatch,
   type SceneFlowVector,
   type TimelineFrameRef,
   type TransformRunAudit,
@@ -30,12 +32,14 @@ import {
 
 export interface BootstrapPayload {
   metrics: PlatformOverviewMetrics
+  coreMetrics: CoreLoopMetrics
   ontology: OntologySpec
   models: ModelRegistryEntry[]
   clips: ClipManifest[]
   tasks: WorkTask[]
   releases: DatasetRelease[]
   fleetTriggers: FleetTriggerRule[]
+  feedbackBatches: PrelabelFeedbackBatch[]
   audits: TransformRunAudit[]
 }
 
@@ -170,6 +174,7 @@ export class PlatformApiClient {
     baseCommitHash: string
     ops: CommandOp[]
     submitForReview?: boolean
+    activeDurationMsDelta?: number
     message?: string
   }): Promise<{ commit: AnnotationCommit; gateReport: GateReport; task: WorkTask }> {
     if (this.backendMode === 'remote_sqlite_cas') {
@@ -191,6 +196,7 @@ export class PlatformApiClient {
     verdict: 'approve' | 'reject'
     reasonCode?: string
     comment: string
+    activeDurationMsDelta?: number
   }): Promise<{ task: WorkTask; metrics: PlatformOverviewMetrics }> {
     if (this.backendMode === 'remote_sqlite_cas') {
       const res = await fetch(`/api/tasks/${encodeURIComponent(params.taskId)}/review`, {
@@ -204,6 +210,41 @@ export class PlatformApiClient {
     }
     const task = this.localOrch.reviewTask(params)
     return { task, metrics: this.localOrch.getOverviewMetrics() }
+  }
+
+  async runPrelabel(
+    clipId: string,
+    modelId?: string,
+  ): Promise<{ commit: AnnotationCommit; gateReport: GateReport; spawnedTask?: WorkTask }> {
+    if (this.backendMode === 'remote_sqlite_cas') {
+      const res = await fetch(`/api/clips/${encodeURIComponent(clipId)}/prelabel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelId }),
+      })
+      const payload = await res.json()
+      if (!res.ok) throw new Error(payload.message ?? 'Prelabel run failed')
+      return payload
+    }
+    return this.localOrch.runPrelabelForClip(clipId, modelId)
+  }
+
+  async runFeedbackRetrain(): Promise<{
+    batch: PrelabelFeedbackBatch
+    newModel: ModelRegistryEntry
+    bootstrap: BootstrapPayload
+  }> {
+    if (this.backendMode === 'remote_sqlite_cas') {
+      const res = await fetch('/api/flywheel/retrain-prelabel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      })
+      const payload = await res.json()
+      if (!res.ok) throw new Error(payload.message ?? 'Feedback retrain failed')
+      return payload
+    }
+    const { batch, newModel } = this.localOrch.runFeedbackRetrainFromDiffs()
+    return { batch, newModel, bootstrap: this.buildLocalBootstrap() }
   }
 
   async createRelease(params: {
@@ -288,12 +329,14 @@ export class PlatformApiClient {
   private buildLocalBootstrap(): BootstrapPayload {
     return {
       metrics: this.localOrch.getOverviewMetrics(),
+      coreMetrics: this.localOrch.getCoreLoopMetrics(),
       ontology: this.localOrch.getActiveOntology(),
       models: this.localOrch.listModels(),
       clips: this.localOrch.listClips(),
       tasks: this.localOrch.listTasks(),
       releases: this.localOrch.listReleases(),
       fleetTriggers: this.localOrch.listFleetTriggers(),
+      feedbackBatches: this.localOrch.listFeedbackBatches(),
       audits: this.localOrch.listAudits(40),
     }
   }

@@ -45,6 +45,14 @@ const state = reactive({
 
 let playTimer: ReturnType<typeof setInterval> | null = null
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+let taskSessionStartMs = Date.now()
+
+function consumeActiveDurationDeltaMs(): number {
+  const now = Date.now()
+  const elapsed = Math.max(500, Math.min(300_000, now - taskSessionStartMs))
+  taskSessionStartMs = now
+  return elapsed
+}
 
 function notify(message: string, kind: 'info' | 'success' | 'error' = 'info'): void {
   state.toastMessage = message
@@ -122,6 +130,7 @@ export function usePlatformStore() {
     }
     state.activeClipId = clipId
     state.frameIdx = frameIdx
+    taskSessionStartMs = Date.now()
     const ws = await client.fetchWorkspace(clipId, branch, frameIdx)
     state.workspace = ws
     state.activeBranch = ws.commit?.branch ?? ''
@@ -203,12 +212,14 @@ export function usePlatformStore() {
       if (ws.task.status === 'queued' || ws.task.status === 'rejected_rework') {
         await client.claimTask(ws.task.taskId, state.actorId)
       }
+      const activeDurationMsDelta = consumeActiveDurationDeltaMs()
       const res = await client.submitTaskOps({
         taskId: ws.task.taskId,
         actorId: state.actorId,
         baseCommitHash: ws.task.headCommitHash,
         ops,
         submitForReview: options.submitForReview,
+        activeDurationMsDelta,
         message: options.message,
       })
       await refreshBootstrap()
@@ -335,12 +346,14 @@ export function usePlatformStore() {
     const task = state.workspace?.task
     if (!task) return
     try {
+      const activeDurationMsDelta = consumeActiveDurationDeltaMs()
       await client.reviewTask({
         taskId: task.taskId,
         reviewerId: state.actorId,
         verdict,
         reasonCode,
         comment,
+        activeDurationMsDelta,
       })
       await refreshBootstrap()
       const targetBranch = verdict === 'approve' ? 'verified/main' : `work/${task.taskId}`
@@ -350,6 +363,58 @@ export function usePlatformStore() {
           ? `QA 仲裁通过！已合入 verified/main 真值分支`
           : `QA 已驳回并开启第 ${task.attempt + 1} 轮返修 Attempt`,
         verdict === 'approve' ? 'success' : 'info',
+      )
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error')
+    }
+  }
+
+  async function triagePrelabelTrack(
+    trackId: string,
+    decision: 'accepted' | 'rejected',
+    reasonCode?: string,
+  ): Promise<void> {
+    await commitOps(
+      [
+        {
+          op: 'REVIEW_PRELABEL_TRACK',
+          trackId,
+          decision,
+          actorId: state.actorId,
+          reasonCode:
+            decision === 'rejected' ? (reasonCode ?? 'PRELABEL_FALSE_POSITIVE') : undefined,
+        },
+      ],
+      {
+        message:
+          decision === 'accepted'
+            ? `接受预标注轨迹 (${trackId})`
+            : `拒绝预标注误检轨迹 (${trackId})`,
+      },
+    )
+  }
+
+  async function triggerPrelabel(clipId = state.activeClipId, modelId?: string): Promise<void> {
+    try {
+      const res = await client.runPrelabel(clipId, modelId)
+      await refreshBootstrap()
+      await loadClipWorkspace(clipId, res.commit.branch, state.frameIdx)
+      notify(
+        `已完成预标注 (${res.commit.provenance.actorId})，门禁结论: ${res.gateReport.decision}`,
+        'success',
+      )
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error')
+    }
+  }
+
+  async function runFeedbackRetrain(): Promise<void> {
+    try {
+      const { batch, newModel, bootstrap } = await client.runFeedbackRetrain()
+      state.bootstrap = bootstrap
+      notify(
+        `回流再训完成：已注册 ${newModel.modelId} (mAP=${newModel.evalMetrics.mAP_3D})，差量: 接受 ${batch.summary.accepted} / 修改 ${batch.summary.modified} / 拒绝 ${batch.summary.rejected}`,
+        'success',
       )
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error')
@@ -424,6 +489,9 @@ export function usePlatformStore() {
     autoFitSelectedBox,
     addNewTrackInFrontOfEgo,
     saveVlaSegment,
+    triagePrelabelTrack,
+    triggerPrelabel,
+    runFeedbackRetrain,
     arbitrateCurrentTask,
     runLakeCurationQuery,
     publishDatasetRelease,

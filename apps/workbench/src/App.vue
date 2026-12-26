@@ -69,6 +69,16 @@ onMounted(() => {
       </nav>
 
       <div class="header-actions">
+        <div
+          v-if="store.state.bootstrap?.coreMetrics"
+          class="core-metrics-strip"
+          title="三大核心闭环度量：每帧有效耗时 / 返修率 / 一致性"
+        >
+          <span>耗时 <strong>{{ store.state.bootstrap.coreMetrics.effectiveSecPerFrame.toFixed(1) }}s/帧</strong></span>
+          <span>返修率 <strong>{{ (store.state.bootstrap.coreMetrics.reworkRate * 100).toFixed(0) }}%</strong></span>
+          <span>一致性 <strong>{{ (store.state.bootstrap.coreMetrics.consistencyScore * 100).toFixed(0) }}%</strong></span>
+        </div>
+
         <select
           v-if="store.state.activeNav === 'studio'"
           :value="store.state.activeClipId"

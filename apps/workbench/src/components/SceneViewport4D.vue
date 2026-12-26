@@ -337,7 +337,11 @@ function handleKeyDown(e: KeyboardEvent) {
   if (e.key === 'g' || e.key === 'G') applyGizmoMode('translate')
   else if (e.key === 'r' || e.key === 'R') applyGizmoMode('rotate')
   else if (e.key === 's' || e.key === 'S') applyGizmoMode('scale')
-  else if (e.key === 'f' && e.shiftKey) void store.autoFitSelectedBox()
+  else if ((e.key === 'a' || e.key === 'A') && store.selectedPrimaryBox.value) {
+    void store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'accepted')
+  } else if ((e.key === 'x' || e.key === 'X') && store.selectedPrimaryBox.value) {
+    void store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'rejected')
+  } else if (e.key === 'f' && e.shiftKey) void store.autoFitSelectedBox()
   else if (e.key === ' ') {
     e.preventDefault()
     store.togglePlayback()

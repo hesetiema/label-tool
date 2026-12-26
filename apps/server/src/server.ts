@@ -54,12 +54,14 @@ export function createPlatformServer(
 
   const buildBootstrapPayload = () => ({
     metrics: orchestrator.getOverviewMetrics(),
+    coreMetrics: orchestrator.getCoreLoopMetrics(),
     ontology: orchestrator.getActiveOntology(),
     models: orchestrator.listModels(),
     clips: orchestrator.listClips(),
     tasks: orchestrator.listTasks(),
     releases: orchestrator.listReleases(),
     fleetTriggers: orchestrator.listFleetTriggers(),
+    feedbackBatches: orchestrator.listFeedbackBatches(),
     audits: orchestrator.listAudits(40),
   })
 
@@ -130,6 +132,20 @@ export function createPlatformServer(
         return
       }
 
+      // POST /api/clips/:clipId/prelabel
+      const prelabelMatch = pathname.match(/^\/api\/clips\/([^/]+)\/prelabel$/)
+      if (method === 'POST' && prelabelMatch) {
+        const clipId = decodeURIComponent(prelabelMatch[1])
+        const body = await readJsonBody<{ modelId?: string }>(req)
+        const result = orchestrator.runPrelabelForClip(clipId, body.modelId)
+        persist()
+        sendJson(res, 200, {
+          ...result,
+          coreMetrics: orchestrator.getCoreLoopMetrics(),
+        })
+        return
+      }
+
       // POST /api/tasks/:taskId/claim
       const claimMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/claim$/)
       if (method === 'POST' && claimMatch) {
@@ -150,6 +166,7 @@ export function createPlatformServer(
           baseCommitHash: string
           ops: CommandOp[]
           submitForReview?: boolean
+          activeDurationMsDelta?: number
           message?: string
         }>(req)
         const result = orchestrator.submitTaskOps({
@@ -158,10 +175,11 @@ export function createPlatformServer(
           baseCommitHash: body.baseCommitHash,
           ops: body.ops ?? [],
           submitForReview: body.submitForReview,
+          activeDurationMsDelta: body.activeDurationMsDelta,
           message: body.message,
         })
         persist()
-        sendJson(res, 200, result)
+        sendJson(res, 200, { ...result, coreMetrics: orchestrator.getCoreLoopMetrics() })
         return
       }
 
@@ -174,6 +192,7 @@ export function createPlatformServer(
           verdict: 'approve' | 'reject'
           reasonCode?: string
           comment: string
+          activeDurationMsDelta?: number
         }>(req)
         const task = orchestrator.reviewTask({
           taskId,
@@ -181,9 +200,14 @@ export function createPlatformServer(
           verdict: body.verdict,
           reasonCode: body.reasonCode,
           comment: body.comment || 'QA Review Completed',
+          activeDurationMsDelta: body.activeDurationMsDelta,
         })
         persist()
-        sendJson(res, 200, { task, metrics: orchestrator.getOverviewMetrics() })
+        sendJson(res, 200, {
+          task,
+          metrics: orchestrator.getOverviewMetrics(),
+          coreMetrics: orchestrator.getCoreLoopMetrics(),
+        })
         return
       }
 
@@ -196,6 +220,17 @@ export function createPlatformServer(
         })
         persist()
         sendJson(res, 201, { release })
+        return
+      }
+
+      // POST /api/flywheel/retrain-prelabel
+      if (method === 'POST' && pathname === '/api/flywheel/retrain-prelabel') {
+        const result = orchestrator.runFeedbackRetrainFromDiffs()
+        persist()
+        sendJson(res, 200, {
+          ...result,
+          bootstrap: buildBootstrapPayload(),
+        })
         return
       }
 

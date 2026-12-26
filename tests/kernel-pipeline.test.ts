@@ -10,6 +10,7 @@ import {
   evaluateQualityGate,
   evaluateSensorHealthGate,
   materializeFrameBoxes,
+  orientedRectBevIoU,
   planOntologyBackfill,
   threeWayMergeOps,
   type CommandOp,
@@ -288,5 +289,143 @@ describe('Five-Layer Platform Kernel (@label-platform/kernel)', () => {
         ontology: DEFAULT_ONTOLOGY_V2_1,
       }).residualIssues.some((i) => i.category === 'SYNTHETIC_VERIFICATION_REQUIRED'),
     ).toBe(true)
+  })
+
+  it('computes exact rotated BEV IoU for 0°, 45°, 90°, and disjoint rectangles', () => {
+    const base = { cx: 10, cy: 5, length: 4, width: 2, yaw: 0 }
+    expect(orientedRectBevIoU(base, base)).toBeCloseTo(1, 5)
+    expect(orientedRectBevIoU(base, { ...base, cx: 20 })).toBe(0)
+    // Square rotated by 45 degrees: intersection = 4 / (2*4 - inter)
+    const sq0 = { cx: 0, cy: 0, length: 2, width: 2, yaw: 0 }
+    const sq45 = { cx: 0, cy: 0, length: 2, width: 2, yaw: Math.PI / 4 }
+    const inter45 = 8 * (Math.SQRT2 - 1)
+    const expected45 = inter45 / (8 - inter45)
+    expect(orientedRectBevIoU(sq0, sq45)).toBeCloseTo(expected45, 4)
+    // 4x2 rotated 90 degrees overlaps in 2x2=4; union = 8+8-4 = 12 -> IoU = 1/3
+    const rot90 = { cx: 10, cy: 5, length: 4, width: 2, yaw: Math.PI / 2 }
+    expect(orientedRectBevIoU(base, rot90)).toBeCloseTo(1 / 3, 4)
+  })
+
+  it('runs full closed loop: Prelabel -> Accept/Modify/Reject -> QA Rework -> Retrain Feedback -> Re-Prelabel & 3 Core Metrics', () => {
+    const orch = createSeededOrchestrator()
+    const ws = orch.getClipWorkspaceBundle('clip-urban-000970')
+    expect(ws.task).toBeDefined()
+    orch.claimTask(ws.task!.taskId, 'annotator-loop')
+
+    // Prelabel starts with pending tracks
+    expect(orch.getCoreLoopMetrics().pendingPrelabelTracks).toBeGreaterThan(0)
+
+    // 1. Accept trk-lead-car, Modify trk-parked-truck slightly, Reject trk-occluded-ped (false positive triage)
+    const fixOps: CommandOp[] = []
+    for (const iss of ws.gateReport.residualIssues) {
+      if (iss.suggestedOps) fixOps.push(...iss.suggestedOps)
+    }
+    const triageOps: CommandOp[] = [
+      ...fixOps,
+      {
+        op: 'REVIEW_PRELABEL_TRACK',
+        trackId: 'trk-lead-car',
+        decision: 'accepted',
+        actorId: 'annotator-loop',
+      },
+      {
+        op: 'UPSERT_TRACK_KEYFRAME',
+        trackId: 'trk-parked-truck',
+        category: 'vehicle.truck',
+        keyframe: {
+          timestampMs: 0,
+          poseWorld: { position: [12.3, -3.55, 1.52], yaw: 0.04 },
+          size: [7.6, 2.48, 3.05],
+          attributes: { brakeLight: false, turnSignal: 'hazard' },
+          source: 'human_edit',
+          confidence: 1.0,
+          observedPoints: 860,
+        },
+      },
+      {
+        op: 'REVIEW_PRELABEL_TRACK',
+        trackId: 'trk-occluded-ped',
+        decision: 'rejected',
+        actorId: 'annotator-loop',
+        reasonCode: 'PRELABEL_FALSE_POSITIVE',
+      },
+    ]
+
+    // Submit with exact measured activeDurationMsDelta = 12000ms (6 frames -> 2.0 s/frame)
+    const submitted = orch.submitTaskOps({
+      taskId: ws.task!.taskId,
+      actorId: 'annotator-loop',
+      baseCommitHash: ws.task!.headCommitHash,
+      ops: triageOps,
+      submitForReview: true,
+      activeDurationMsDelta: 12000,
+    })
+    expect(submitted.task.status).toBe('submitted_for_review')
+
+    // Rejected track must NOT materialize in GT boxes
+    const wsAfter = orch.getClipWorkspaceBundle('clip-urban-000970')
+    expect(
+      materializeFrameBoxes(wsAfter.snapshot.world, 0).some((b) => b.trackId === 'trk-occluded-ped'),
+    ).toBe(false)
+
+    // 2. QA Reject (Rework) -> attempt increments to 2
+    const rej = orch.reviewTask({
+      taskId: ws.task!.taskId,
+      reviewerId: 'qa-loop',
+      verdict: 'reject',
+      reasonCode: 'CHECK_TRUCK_YAW',
+      comment: 'Double check truck heading',
+      activeDurationMsDelta: 3000,
+    })
+    expect(rej.attempt).toBe(2)
+
+    // 3. Re-submit and QA Approve
+    orch.claimTask(ws.task!.taskId, 'annotator-loop')
+    orch.submitTaskOps({
+      taskId: ws.task!.taskId,
+      actorId: 'annotator-loop',
+      baseCommitHash: rej.headCommitHash,
+      ops: [],
+      submitForReview: true,
+      activeDurationMsDelta: 3000,
+    })
+    const app = orch.reviewTask({
+      taskId: ws.task!.taskId,
+      reviewerId: 'qa-loop',
+      verdict: 'approve',
+      comment: 'Verified clean after rework',
+    })
+    expect(app.status).toBe('approved')
+    expect(app.lastConsistency).toBeDefined()
+
+    // 4. Verify ONLY the 3 core metrics accurately reflect exact duration, rework, and consistency
+    const core = orch.getCoreLoopMetrics()
+    // 12000 + 3000 + 3000 = 18000ms / 6 frames = 3.0 s/frame
+    expect(core.effectiveSecPerFrame).toBeCloseTo(3.0, 2)
+    expect(core.reworkedTasks).toBe(1)
+    // Rework rate denominator is submitted tasks only (1 submitted, 1 reworked),
+    // so untouched queued backlog in other clips cannot dilute it.
+    expect(core.totalSubmittedTasks).toBe(1)
+    expect(core.reworkRate).toBeCloseTo(1.0, 2)
+    expect(core.consistencyScore).toBeGreaterThan(0)
+    expect(core.consistencyScore).toBeLessThan(1) // modified + rejected means < 1.0 vs prelabel
+
+    // 5. Close feedback loop: extract correction diffs -> register v3.5 teacher -> re-run prelabel
+    const { batch, newModel } = orch.runFeedbackRetrainFromDiffs()
+    expect(newModel.modelId).toBe('teacher-4d-occ-v3.5')
+    expect(batch.summary.accepted).toBeGreaterThanOrEqual(1)
+    expect(batch.summary.modified).toBeGreaterThanOrEqual(1)
+    expect(batch.summary.rejected).toBe(1)
+
+    const rePrelabel = orch.runPrelabelForClip('clip-urban-000970')
+    expect(rePrelabel.commit.provenance.actorId).toBe('teacher-4d-occ-v3.5')
+
+    // 6. Re-prelabel reopens the same task without resetting accumulated effort / rework history
+    const afterRePrelabel = orch.getCoreLoopMetrics()
+    expect(afterRePrelabel.effectiveSecPerFrame).toBeCloseTo(3.0, 2)
+    expect(afterRePrelabel.reworkedTasks).toBe(1)
+    expect(afterRePrelabel.reworkRate).toBeCloseTo(1.0, 2)
+    expect(afterRePrelabel.feedbackBatchesCount).toBe(1)
+    expect(afterRePrelabel.pendingPrelabelTracks).toBeGreaterThan(0)
   })
 })

@@ -16,6 +16,8 @@
   - 内置 `createAnnotationPlugin`（投射 3D 残差问题锚点卡片）、`createClippingPlugin`（Z 轴高度剖切）、`createMeasurePlugin`（3D 空间测距）及 `createSceneToolExecutor`（12 项 Zod 场景工具原子事务）。
 - **L3 Git-for-Data 与时空防泄露发布**：SHA-256 内容寻址 `AnnotationCommit` + CAS 快照去重、三方 `CommandOp` 合并、四元组锁定（`clip_id + commit_hash + ontology_version + calib_id`），以及基于 **`GeoCell（含邻域缓冲）× TripId`** 的时空硬隔离防火墙。
 - **L4 双速闭环与 L5 横切治理**：评测失败切片同时触发**小时级云端存量湖提权补标（快闭环）**与**车端 OTA 动态触发器合成（慢闭环）**；内置 SemVer 本体注册表、TTL 任务租约、QA 仲裁驳回 Attempt 流转、FinOps 成本账本与双时态血缘审计。
+- **预标复核与返修差量回流闭环**：工作台支持对教师预标轨迹逐条 **接受 (A) / 修改贴合 / 拒绝 (X)** 复核，拒绝的误检不进真值也不触发门禁；仲裁合入 `verified/main` 后提取 `Diff(auto/prelabel, verified/main)` 的 accepted / modified / rejected / human_added 差量，注册新版不可变教师模型（v3.5+）并可一键重跑预标验证闭环。
+- **三项核心度量收敛**：状态条与飞轮页只保留直接反映生产效率与质量的硬指标——**每帧有效耗时**（累计有效时长 ÷ 已审核帧数）、**返修率**（已提交任务中 `attempt > 1` 的占比）、**一致性**（旋转 BEV 框 IoU · 检测 F1 · 类别 Cohen's κ 综合分），口径与落地映射见 [docs/13 §8.4–8.5](docs/13-platform-architecture-v2.md)。
 
 ---
 

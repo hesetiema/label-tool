@@ -119,6 +119,24 @@ describe('Node 24 SQLite + SHA-256 CAS Server E2E (@label-platform/server)', () 
     })
     expect(relRes.status).toBe(201)
 
+    // 6b. Trigger Correction Diff Feedback Retrain -> registers v3.5 teacher model & persists batch
+    const retrainRes = await fetch(`${base}/api/flywheel/retrain-prelabel`, {
+      method: 'POST',
+    })
+    expect(retrainRes.status).toBe(200)
+    const retrainData = await retrainRes.json()
+    expect(retrainData.newModel.modelId).toBe('teacher-4d-occ-v3.5')
+    expect(retrainData.bootstrap.coreMetrics.effectiveSecPerFrame).toBeGreaterThan(0)
+
+    const rePreRes = await fetch(`${base}/api/clips/clip-urban-000970/prelabel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(rePreRes.status).toBe(200)
+    const rePreData = await rePreRes.json()
+    expect(rePreData.commit.provenance.actorId).toBe('teacher-4d-occ-v3.5')
+
     // 7. Close server & reopen from disk SQLite + CAS to prove durability!
     await handle.close()
     handle = createPlatformServer({ dbPath, casDir })
@@ -127,5 +145,7 @@ describe('Node 24 SQLite + SHA-256 CAS Server E2E (@label-platform/server)', () 
       true,
     )
     expect(handle.orchestrator.listFleetTriggers().length).toBe(1)
+    expect(handle.orchestrator.listFeedbackBatches().length).toBe(1)
+    expect(handle.orchestrator.getCoreLoopMetrics().feedbackBatchesCount).toBe(1)
   })
 })

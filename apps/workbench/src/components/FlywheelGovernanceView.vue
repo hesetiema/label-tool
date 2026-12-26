@@ -37,38 +37,58 @@ async function fireEvalFeedback() {
       </div>
     </div>
 
-    <!-- Top KPI Metrics Strip -->
-    <div v-if="store.state.bootstrap" class="kpi-strip">
+    <!-- Strictly Focused 3 Core Metrics Strip -->
+    <div v-if="store.state.bootstrap?.coreMetrics" class="kpi-strip" style="grid-template-columns: repeat(3, 1fr)">
       <div class="kpi-box">
-        <span>AI 免标自动放行率</span>
-        <strong>{{ (store.state.bootstrap.metrics.autoPassRate * 100).toFixed(0) }}%</strong>
+        <span>1. 每帧有效耗时 (s/帧)</span>
+        <strong>{{ store.state.bootstrap.coreMetrics.effectiveSecPerFrame.toFixed(2) }} s/帧</strong>
+        <small>已审 {{ store.state.bootstrap.coreMetrics.reviewedFrames }} 帧 · 待审预标轨迹 {{ store.state.bootstrap.coreMetrics.pendingPrelabelTracks }} 条</small>
       </div>
       <div class="kpi-box">
-        <span>待处理人工残差任务</span>
-        <strong>{{ store.state.bootstrap.metrics.openTasks }}</strong>
+        <span>2. 返修率 (%)</span>
+        <strong>{{ (store.state.bootstrap.coreMetrics.reworkRate * 100).toFixed(1) }}%</strong>
+        <small>返修 {{ store.state.bootstrap.coreMetrics.reworkedTasks }} / 已提交 {{ store.state.bootstrap.coreMetrics.totalSubmittedTasks }} 任务</small>
       </div>
       <div class="kpi-box">
-        <span>QA 驳回返修率</span>
-        <strong>{{ (store.state.bootstrap.metrics.reworkRate * 100).toFixed(0) }}%</strong>
-      </div>
-      <div class="kpi-box">
-        <span>GPU 重建/预标总成本</span>
-        <strong>${{ store.state.bootstrap.metrics.totalGpuCostUsd.toFixed(2) }}</strong>
-      </div>
-      <div class="kpi-box">
-        <span>人工残差校验总成本</span>
-        <strong>${{ store.state.bootstrap.metrics.totalHumanCostUsd.toFixed(2) }}</strong>
-      </div>
-      <div class="kpi-box">
-        <span>在途车端 OTA 触发器</span>
-        <strong>{{ store.state.bootstrap.metrics.activeFleetTriggersCount }}</strong>
+        <span>3. 一致性 (BEV IoU / F1 / κ)</span>
+        <strong>{{ (store.state.bootstrap.coreMetrics.consistencyScore * 100).toFixed(1) }}%</strong>
+        <small>
+          IoU {{ store.state.bootstrap.coreMetrics.consistencyDetail.meanBevIoU }} ·
+          F1 {{ store.state.bootstrap.coreMetrics.consistencyDetail.detectionF1 }} ·
+          κ {{ store.state.bootstrap.coreMetrics.consistencyDetail.cohenKappa }}
+        </small>
       </div>
     </div>
 
     <div class="two-col-layout">
-      <!-- Left: L4 Eval Failure Slice Simulator & OTA Dynamic Fleet Triggers -->
+      <!-- Left: Correction Diff Feedback Retrain & L4 Eval Failure Slice Simulator -->
       <div class="col-panel">
         <div class="section-card highlight-card">
+          <h3>闭环回流：Diff(auto/prelabel, verified/main) 再训预标注模型</h3>
+          <p class="desc">
+            汇总已仲裁合入 <code>verified/main</code> 的接受 / 修改 / 拒绝 / 补标差量记录，注册新版不可变教师模型（v3.5+），并可回工作台重跑预标注验证闭环。
+          </p>
+          <button class="primary-btn" @click="store.runFeedbackRetrain()">
+            执行差量回流再训预标注模型 (已产出 {{ store.state.bootstrap?.feedbackBatches.length ?? 0 }} 批)
+          </button>
+          <div
+            v-for="fb in store.state.bootstrap?.feedbackBatches"
+            :key="fb.batchId"
+            class="trigger-card"
+          >
+            <div class="commit-head">
+              <strong>{{ fb.sourceTeacherModelId }} → {{ fb.nextTeacherModelId }}</strong>
+              <code>{{ fb.batchId }}</code>
+            </div>
+            <p>
+              接受 {{ fb.summary.accepted }} · 修改 {{ fb.summary.modified }} · 拒绝
+              {{ fb.summary.rejected }} · 补标 {{ fb.summary.humanAdded }} · 回流前一致性
+              {{ (fb.summary.avgConsistencyBefore * 100).toFixed(1) }}%
+            </p>
+          </div>
+        </div>
+
+        <div class="section-card">
           <h3>L4 评测门禁退化切片回流模拟器（触发快慢双闭环）</h3>
           <p class="desc">
             模拟端到端模型在回归评测中暴露「雨夜逆光两轮车横穿」Badcase：系统将自动把存量湖中处于自监督无标流的

@@ -152,6 +152,19 @@ code {
   gap: 8px;
 }
 
+.core-metrics-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-1);
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
 .clip-switcher {
   max-width: 240px;
 }

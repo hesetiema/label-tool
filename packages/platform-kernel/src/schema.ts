@@ -111,6 +111,8 @@ export interface ClipManifest {
 
 export type VisibilityState = 'visible' | 'partially_occluded' | 'fully_occluded' | 'out_of_range'
 
+export type PrelabelReviewState = 'pending' | 'accepted' | 'modified' | 'rejected'
+
 export interface TrackAttributes {
   brakeLight?: boolean
   turnSignal?: 'none' | 'left' | 'right' | 'hazard'
@@ -129,6 +131,7 @@ export interface TrackKeyframe {
   confidence: number
   /** Observed LiDAR point count at this frame (optional metadata from prelabel/sensor) */
   observedPoints?: number
+  reviewState?: PrelabelReviewState
 }
 
 export interface VisibilitySpan {
@@ -144,6 +147,8 @@ export interface DynamicTrack4D {
   canonicalSize: Vec3
   keyframes: TrackKeyframe[]
   visibilitySpans: VisibilitySpan[]
+  reviewState?: PrelabelReviewState
+  rejectReasonCode?: string
 }
 
 export interface MaterializedBox4D {
@@ -156,6 +161,7 @@ export interface MaterializedBox4D {
   visibility: VisibilityState
   confidence: number
   source: 'ai_auto' | 'human_edit' | 'golden_truth' | 'interpolated'
+  reviewState?: PrelabelReviewState
   velocityMps: number
   velocityVec: Vec3
   attributes: TrackAttributes
@@ -420,6 +426,13 @@ export type CommandOp =
       issueId: string
       resolution: IssueResolution
     }
+  | {
+      op: 'REVIEW_PRELABEL_TRACK'
+      trackId: string
+      decision: 'accepted' | 'rejected'
+      actorId: string
+      reasonCode?: string
+    }
 
 export interface AnnotationSnapshot {
   clipId: string
@@ -497,6 +510,60 @@ export type TaskStatus =
   | 'rejected_rework'
   | 'approved'
 
+export interface ConsistencyMetrics {
+  meanBevIoU: number
+  detectionF1: number
+  cohenKappa: number
+  consistencyScore: number
+  matchedPairs: number
+  falsePositives: number
+  falseNegatives: number
+}
+
+export interface CorrectionDiffRecord {
+  clipId: string
+  trackId: string
+  outcome: 'accepted' | 'modified' | 'rejected' | 'human_added'
+  prelabelCategory?: string
+  verifiedCategory?: string
+  bevIoU?: number
+  deltaCenterM?: number
+  deltaYawDeg?: number
+  reasonCode?: string
+}
+
+export interface PrelabelFeedbackBatch {
+  batchId: string
+  sourceTeacherModelId: string
+  nextTeacherModelId: string
+  createdAtMs: number
+  clipIds: string[]
+  summary: {
+    accepted: number
+    modified: number
+    rejected: number
+    humanAdded: number
+    avgConsistencyBefore: number
+  }
+  records: CorrectionDiffRecord[]
+}
+
+export interface CoreLoopMetrics {
+  effectiveSecPerFrame: number
+  reworkRate: number
+  consistencyScore: number
+  consistencyDetail: {
+    meanBevIoU: number
+    detectionF1: number
+    cohenKappa: number
+  }
+  reviewedFrames: number
+  totalSubmittedTasks: number
+  reworkedTasks: number
+  pendingPrelabelTracks: number
+  feedbackBatchesCount: number
+}
+
 export interface WorkTask {
   taskId: string
   batchId: string
@@ -509,6 +576,9 @@ export interface WorkTask {
   attempt: number
   isGoldenSeed: boolean
   goldenExpectedTrackCount?: number
+  activeDurationMs?: number
+  framesReviewedCount?: number
+  lastConsistency?: ConsistencyMetrics
   lease?: {
     assigneeId: string
     leasedAtMs: number
@@ -525,6 +595,7 @@ export interface WorkTask {
     comment: string
     reviewedAtMs: number
     blindMatchScore?: number
+    consistencyScore?: number
   }>
 }
 

@@ -96,6 +96,11 @@ export class SqliteCasPersistence {
         created_at_ms INTEGER NOT NULL,
         payload_json TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS feedback_batches (
+        batch_id TEXT PRIMARY KEY,
+        created_at_ms INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS cost_ledgers (
         clip_id TEXT PRIMARY KEY,
         payload_json TEXT NOT NULL
@@ -156,6 +161,7 @@ export class SqliteCasPersistence {
         DELETE FROM tasks;
         DELETE FROM releases;
         DELETE FROM fleet_triggers;
+        DELETE FROM feedback_batches;
         DELETE FROM cost_ledgers;
         DELETE FROM audits;
       `)
@@ -243,6 +249,13 @@ export class SqliteCasPersistence {
         insTrig.run(f.ruleId, f.createdAtMs, JSON.stringify(f))
       }
 
+      const insFb = this.db.prepare(
+        'INSERT INTO feedback_batches (batch_id, created_at_ms, payload_json) VALUES (?, ?, ?)',
+      )
+      for (const fb of Object.values(state.feedbackBatches ?? {})) {
+        insFb.run(fb.batchId, fb.createdAtMs, JSON.stringify(fb))
+      }
+
       const insLedger = this.db.prepare(
         'INSERT INTO cost_ledgers (clip_id, payload_json) VALUES (?, ?)',
       )
@@ -281,6 +294,7 @@ export class SqliteCasPersistence {
       tasks: {},
       releases: {},
       fleetTriggers: {},
+      feedbackBatches: {},
       costLedgers: {},
       audits: [],
     }
@@ -346,6 +360,13 @@ export class SqliteCasPersistence {
     }>) {
       const item = JSON.parse(r.payload_json)
       state.fleetTriggers[item.ruleId] = item
+    }
+
+    for (const r of this.db.prepare('SELECT payload_json FROM feedback_batches').all() as Array<{
+      payload_json: string
+    }>) {
+      const item = JSON.parse(r.payload_json)
+      state.feedbackBatches[item.batchId] = item
     }
 
     for (const r of this.db.prepare('SELECT payload_json FROM cost_ledgers').all() as Array<{

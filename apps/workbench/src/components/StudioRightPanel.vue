@@ -29,6 +29,13 @@ const categories = computed(() =>
   Object.values(store.state.workspace?.ontology.categories ?? {}),
 )
 
+function reviewStateLabel(state?: string): string {
+  if (state === 'accepted') return '已接受'
+  if (state === 'modified') return '已修改'
+  if (state === 'rejected') return '已拒绝'
+  return '待审'
+}
+
 function focusIssue(iss: ResidualIssue) {
   if (!store.state.workspace) return
   const idx = store.state.workspace.clip.timeline.findIndex(
@@ -157,12 +164,33 @@ const intentOptions: VlaIntentTag[] = [
       </div>
     </div>
 
-    <!-- Tab 2: 4D Tracks & Selected Object Properties -->
+    <!-- Tab 2: 4D Tracks & Prelabel Accept / Modify / Reject -->
     <div v-else-if="activeTab === 'tracks'" class="panel-body">
+      <div class="card-header">
+        <strong>预标复核与 4D 对象</strong>
+        <button @click="store.triggerPrelabel()">重跑预标注</button>
+      </div>
+
       <div v-if="store.selectedPrimaryBox.value" class="selected-box-card">
         <div class="card-header">
           <strong>当前选中: {{ store.selectedPrimaryBox.value.trackId }}</strong>
           <button class="danger-btn" @click="deleteSelectedTrack">删除轨迹</button>
+        </div>
+
+        <div class="issue-actions" style="margin-bottom: 8px">
+          <button
+            class="fix-btn"
+            @click="store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'accepted')"
+          >
+            接受 (A)
+          </button>
+          <button @click="store.autoFitSelectedBox()">修改/贴合</button>
+          <button
+            class="danger-btn"
+            @click="store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'rejected')"
+          >
+            拒绝 (X)
+          </button>
         </div>
 
         <label class="field-row">
@@ -178,6 +206,7 @@ const intentOptions: VlaIntentTag[] = [
         </label>
 
         <div class="kv-grid">
+          <div>复核状态: <strong>{{ reviewStateLabel(store.selectedPrimaryBox.value.reviewState) }}</strong></div>
           <div>位置 (m): {{ store.selectedPrimaryBox.value.center.map((n) => n.toFixed(2)).join(', ') }}</div>
           <div>尺寸 (L×W×H): {{ store.selectedPrimaryBox.value.size.map((n) => n.toFixed(2)).join(' × ') }}</div>
           <div>航向角 Yaw: {{ ((store.selectedPrimaryBox.value.yaw * 180) / Math.PI).toFixed(1) }}°</div>
@@ -202,8 +231,12 @@ const intentOptions: VlaIntentTag[] = [
             }"
           ></span>
           <div class="track-info">
-            <strong>{{ b.trackId }}</strong>
+            <strong>{{ b.trackId }} [{{ reviewStateLabel(b.reviewState) }}]</strong>
             <small>{{ b.category }} · conf {{ (b.confidence * 100).toFixed(0) }}%</small>
+          </div>
+          <div class="issue-actions" style="margin-left: auto" @click.stop>
+            <button @click="store.triagePrelabelTrack(b.trackId, 'accepted')">A</button>
+            <button class="danger-btn" @click="store.triagePrelabelTrack(b.trackId, 'rejected')">X</button>
           </div>
           <span v-if="store.issueTrackIds.value.has(b.trackId)" class="warn-dot" title="存在待办残差">!</span>
         </div>
