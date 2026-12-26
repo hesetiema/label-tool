@@ -1,0 +1,292 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DEFAULT_ONTOLOGY_V2_1,
+  applyCommandOps,
+  buildAntiLeakageDatasetRelease,
+  createEmptySnapshot,
+  createSeededOrchestrator,
+  curateAndRouteClips,
+  deriveOccupancyForFrame,
+  evaluateQualityGate,
+  evaluateSensorHealthGate,
+  materializeFrameBoxes,
+  planOntologyBackfill,
+  threeWayMergeOps,
+  type CommandOp,
+  type OntologySpec,
+} from '@label-platform/kernel'
+
+describe('Five-Layer Platform Kernel (@label-platform/kernel)', () => {
+  it('L1 Sensor Health Gate fuses online extrinsic drift and unredacted PII before L2 GPU spend', () => {
+    const drifted = evaluateSensorHealthGate({
+      calibId: 'calib-01',
+      dynamicExtrinsicDriftDeg: 0.62,
+      frameDropRate: 0,
+      clockSyncOffsetUs: 100,
+      piiRedacted: true,
+      geofenceCompliant: true,
+    })
+    expect(drifted.status).toBe('drift_isolated')
+
+    const unredacted = evaluateSensorHealthGate({
+      calibId: 'calib-01',
+      dynamicExtrinsicDriftDeg: 0.05,
+      frameDropRate: 0,
+      clockSyncOffsetUs: 100,
+      piiRedacted: false,
+      geofenceCompliant: true,
+    })
+    expect(unredacted.status).toBe('pending_redaction')
+
+    const healthy = evaluateSensorHealthGate({
+      calibId: 'calib-01',
+      dynamicExtrinsicDriftDeg: 0.12,
+      frameDropRate: 0.01,
+      clockSyncOffsetUs: 220,
+      piiRedacted: true,
+      geofenceCompliant: true,
+    })
+    expect(healthy.status).toBe('healthy')
+  })
+
+  it('L1.5 Curation Funnel deduplicates near-identical clips into self-supervised World Model stream', () => {
+    const orch = createSeededOrchestrator()
+    const baseClip = orch.getClip('clip-urban-000970')!
+    const nearDup = {
+      ...JSON.parse(JSON.stringify(baseClip)),
+      clipId: 'clip-urban-000970-dup',
+      uncertaintyScore: 0.65,
+      shadowDivergenceScore: 0.6,
+    }
+    const decisions = curateAndRouteClips([baseClip, nearDup])
+    const primaryDec = decisions.find((d) => d.clipId === 'clip-urban-000970')!
+    const dupDec = decisions.find((d) => d.clipId === 'clip-urban-000970-dup')!
+
+    expect(primaryDec.route).toBe('labeled_pool')
+    expect(dupDec.isNearDuplicate).toBe(true)
+    expect(dupDec.route).toBe('self_supervised_stream')
+  })
+
+  it('L2 4D World Engine interpolates shortest-arc yaw, derives Occupancy with sparse overrides, and detects 3-way conflicts', () => {
+    let snap = createEmptySnapshot('clip-test')
+    const opA: CommandOp = {
+      op: 'UPSERT_TRACK_KEYFRAME',
+      trackId: 'trk-1',
+      category: 'vehicle.car',
+      keyframe: {
+        timestampMs: 0,
+        poseWorld: { position: [10, 0, 0.78], yaw: 3.05 },
+        size: [4.6, 1.9, 1.56],
+        attributes: {},
+        source: 'ai_auto',
+        confidence: 0.95,
+      },
+    }
+    const opB: CommandOp = {
+      op: 'UPSERT_TRACK_KEYFRAME',
+      trackId: 'trk-1',
+      category: 'vehicle.car',
+      keyframe: {
+        timestampMs: 1000,
+        poseWorld: { position: [20, 0, 0.78], yaw: -3.05 },
+        size: [4.6, 1.9, 1.56],
+        attributes: {},
+        source: 'ai_auto',
+        confidence: 0.95,
+      },
+    }
+    snap = applyCommandOps(snap, [opA, opB])
+
+    const midBoxes = materializeFrameBoxes(snap.world, 500)
+    expect(midBoxes).toHaveLength(1)
+    expect(midBoxes[0].center[0]).toBeCloseTo(15, 3)
+    // Shortest arc across +-PI boundary should pass near PI, not 0!
+    expect(Math.abs(midBoxes[0].yaw)).toBeGreaterThan(2.9)
+
+    // Occupancy derivation + human override patch replay
+    const baseOcc = deriveOccupancyForFrame({
+      world: snap.world,
+      timestampMs: 500,
+      frameIdx: 1,
+      voxelSizeM: 0.6,
+    })
+    expect(baseOcc.voxels.length).toBeGreaterThan(10)
+
+    const removedTarget = baseOcc.voxels[0]
+    const patchedOcc = deriveOccupancyForFrame({
+      world: snap.world,
+      timestampMs: 500,
+      frameIdx: 1,
+      voxelSizeM: 0.6,
+      overrides: [
+        {
+          patchId: 'p1',
+          frameIdx: 1,
+          addedVoxels: [
+            { gx: 99, gy: 99, gz: 1, center: [59.7, 59.7, 0.9], category: 'static.cone' },
+          ],
+          removedVoxelKeys: [`${removedTarget.gx},${removedTarget.gy},${removedTarget.gz}`],
+          reasonCode: 'HUMAN_REFINE',
+          authorId: 'u1',
+        },
+      ],
+    })
+    expect(patchedOcc.voxels.some((v) => v.gx === 99 && v.gy === 99)).toBe(true)
+
+    // 3-way merge: disjoint ops merge cleanly, same track@timestamp conflicts
+    const disjointMerge = threeWayMergeOps([opA], [opB])
+    expect(disjointMerge.conflicts).toHaveLength(0)
+    expect(disjointMerge.mergedOps).toHaveLength(2)
+
+    const conflictingOpA: CommandOp = {
+      ...opA,
+      keyframe: { ...opA.keyframe, poseWorld: { position: [11.5, 0, 0.78], yaw: 3.05 } },
+    }
+    const conflictMerge = threeWayMergeOps([opA], [conflictingOpA])
+    expect(conflictMerge.conflicts).toHaveLength(1)
+  })
+
+  it('L2 Gate, Mandatory Re-Gate & QA Arbitration enforce zero-blocker invariant before verified/main merge', () => {
+    const orch = createSeededOrchestrator()
+
+    // Highway clip was high-confidence -> should have auto-bypassed HITL straight into verified/main
+    const hwBranches = orch.getClipBranches('clip-highway-autopass')
+    expect(hwBranches['verified/main']).toBeDefined()
+    expect(orch.getTask('task-clip-highway-autopass')).toBeUndefined()
+
+    // Urban clip has VLA action sign blocker + low-confidence pedestrian warning
+    const ws = orch.getClipWorkspaceBundle('clip-urban-000970')
+    expect(ws.gateReport.decision).toBe('ROUTE_TO_HUMAN')
+    expect(ws.gateReport.metrics.unresolvedBlockerCount).toBeGreaterThan(0)
+    expect(ws.task?.skillRequired).toBe('driving_expert_vla')
+
+    // Attempting to submitForReview while blocker remains MUST throw GATE_BLOCKED
+    orch.claimTask('task-clip-urban-000970', 'annotator-1')
+    expect(() =>
+      orch.submitTaskOps({
+        taskId: 'task-clip-urban-000970',
+        actorId: 'annotator-1',
+        baseCommitHash: ws.task!.headCommitHash,
+        ops: [],
+        submitForReview: true,
+      }),
+    ).toThrow(/GATE_BLOCKED/)
+
+    // Apply all suggestedOps from open issues -> blockers drop to 0 -> submitForReview succeeds!
+    const fixOps: CommandOp[] = []
+    for (const iss of ws.gateReport.residualIssues) {
+      if (iss.suggestedOps) fixOps.push(...iss.suggestedOps)
+    }
+    const submitted = orch.submitTaskOps({
+      taskId: 'task-clip-urban-000970',
+      actorId: 'annotator-1',
+      baseCommitHash: ws.task!.headCommitHash,
+      ops: fixOps,
+      submitForReview: true,
+    })
+    expect(submitted.gateReport.metrics.unresolvedBlockerCount).toBe(0)
+    expect(submitted.task.status).toBe('submitted_for_review')
+
+    // QA rejects first -> attempt increments to 2
+    const rejected = orch.reviewTask({
+      taskId: 'task-clip-urban-000970',
+      reviewerId: 'qa-lead',
+      verdict: 'reject',
+      reasonCode: 'MINOR_CHECK',
+      comment: 'Recheck pedestrian occlusion boundary',
+    })
+    expect(rejected.attempt).toBe(2)
+    expect(rejected.status).toBe('rejected_rework')
+
+    // QA approves -> fast-forwards verified/main!
+    const approved = orch.reviewTask({
+      taskId: 'task-clip-urban-000970',
+      reviewerId: 'qa-lead',
+      verdict: 'approve',
+      comment: 'Verified clean',
+    })
+    expect(approved.status).toBe('approved')
+    expect(orch.getClipBranches('clip-urban-000970')['verified/main']).toBe(
+      submitted.commit.commitHash,
+    )
+  })
+
+  it('L3 Spatio-Temporal Anti-Leakage Firewall blocks clips overlapping golden_test GeoCell buffer or TripId', () => {
+    const orch = createSeededOrchestrator()
+    const goldenClip = orch.getClip('clip-golden-benchmark-01')!
+    const goldenCommit = orch.listClipCommits('clip-golden-benchmark-01')[0]!
+
+    // Construct a leaky candidate sitting inside goldenClip's neighborGeoCells ('sh-lujiazui-h3-9901b')
+    const leakyClip = {
+      ...JSON.parse(JSON.stringify(orch.getClip('clip-highway-autopass')!)),
+      clipId: 'clip-leaky-neighbor',
+      lockedSplit: undefined,
+      origin: 'road_collect' as const,
+      geoCellId: 'sh-lujiazui-h3-9901b',
+      neighborGeoCells: [],
+    }
+    const hwCommit = orch.listClipCommits('clip-highway-autopass')[0]!
+
+    const release = buildAntiLeakageDatasetRelease({
+      versionTag: 'test-leakage-v1',
+      ontologyVersion: DEFAULT_ONTOLOGY_V2_1.version,
+      includeSynthetic: false,
+      verifiedCommits: [
+        { clip: goldenClip, commit: goldenCommit, wasAutoApproved: false },
+        { clip: leakyClip, commit: hwCommit, wasAutoApproved: true },
+      ],
+      selfSupervisedClips: [],
+    })
+
+    expect(release.dataCard.spatioTemporalLeakagePassed).toBe(true)
+    expect(release.pins.map((p) => p.clipId)).toContain('clip-golden-benchmark-01')
+    expect(release.pins.map((p) => p.clipId)).not.toContain('clip-leaky-neighbor')
+  })
+
+  it('L4 Dual-Speed Flywheel & L5 Targeted Ontology Backfill work end-to-end', () => {
+    const orch = createSeededOrchestrator()
+    expect(orch.getClip('clip-lake-rain-ebike')?.curation?.route).toBe('self_supervised_stream')
+
+    const feedback = orch.submitEvalFailureSlice({
+      sliceId: 'slice-rain-night-01',
+      studentModelId: 'student-e2e-vla-v1.8',
+      queryPrompt: '雨夜 逆光 两轮车 横穿',
+      requiredTags: ['rain_night', 'two_wheeler', 'crossing'],
+      metricName: 'Night_VRU_Recall',
+      baselineScore: 0.85,
+      regressedScore: 0.52,
+      severity: 'critical',
+    })
+
+    expect(feedback.fastLoopPromotedClipIds).toContain('clip-lake-rain-ebike')
+    expect(feedback.fastLoopSpawnedTaskIds).toContain('task-clip-lake-rain-ebike')
+    expect(orch.getClip('clip-lake-rain-ebike')?.curation?.route).toBe('labeled_pool')
+    expect(feedback.slowLoopFleetTrigger.active).toBe(true)
+
+    // L5 Ontology SemVer upgrade ROI backfill planning
+    const v22: OntologySpec = {
+      ...JSON.parse(JSON.stringify(DEFAULT_ONTOLOGY_V2_1)),
+      version: '2.2.0',
+    }
+    v22.categories['vru.tricycle'] = {
+      ...DEFAULT_ONTOLOGY_V2_1.categories['vru.cyclist'],
+      category: 'vru.tricycle',
+      displayName: '三轮车 Tricycle',
+    }
+    const ws = orch.getClipWorkspaceBundle('clip-urban-000970')
+    const backfillCandidates = planOntologyBackfill(DEFAULT_ONTOLOGY_V2_1, v22, [ws.snapshot])
+    expect(backfillCandidates.length).toBeGreaterThanOrEqual(2)
+    expect(backfillCandidates[0].targetCategoriesAdded).toEqual(['vru.tricycle'])
+
+    // Also verify Synthetic clip mandatory gate warning
+    const synthWs = orch.getClipWorkspaceBundle('clip-synth-3dgs-cutin')
+    expect(
+      evaluateQualityGate({
+        clip: synthWs.clip,
+        snapshot: synthWs.snapshot,
+        commitHash: synthWs.activeCommitHash,
+        ontology: DEFAULT_ONTOLOGY_V2_1,
+      }).residualIssues.some((i) => i.category === 'SYNTHETIC_VERIFICATION_REQUIRED'),
+    ).toBe(true)
+  })
+})

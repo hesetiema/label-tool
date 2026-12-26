@@ -22,6 +22,7 @@ export default defineConfig({
         manualChunks: {
           three: ['three'],
           vue: ['vue'],
+          'scene-editor': ['@scenio/scene-editor', '@scenio/scene-editor/three'],
         },
       },
     },

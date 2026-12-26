@@ -849,7 +849,6 @@ export function useStudio() {
     }
   }
 
-  let rafId: number | null = null
   let gcStartupTimer: number | null = null
 
   onMounted(async () => {
@@ -903,6 +902,8 @@ export function useStudio() {
     let viewer: PointCloudViewer | null = null
     try {
       viewer = new PointCloudViewer(core.viewportRef.value, {
+        interactive: core.tool.value === 'select' && !core.readOnly.value,
+        transformMode: core.gizmoMode.value,
         onContextChange: (status) => {
           core.statusText.value =
             status === 'lost'
@@ -910,7 +911,28 @@ export function useStudio() {
               : '3D 视口已恢复'
           if (status === 'restored') core.syncViewer()
         },
+        onBoxTransform: (patches) => {
+          if (patches.length === 1) {
+            const p = patches[0]
+            const cur = core.boxes.value.find((b) => b.id === p.id)
+            if (!cur) return
+            annotation.applyBox(
+              p.id,
+              { ...cur, position: p.position, scale: p.scale, yaw: p.yaw },
+              'gizmo:' + p.id,
+            )
+            return
+          }
+          const updated = patches
+            .map((p) => {
+              const cur = core.boxes.value.find((b) => b.id === p.id)
+              return cur ? { ...cur, position: p.position, scale: p.scale, yaw: p.yaw } : null
+            })
+            .filter((b): b is NonNullable<typeof b> => b !== null)
+          if (updated.length) annotation.applyBoxes(updated, 'gizmo:batch', '3D 批量变换')
+        },
       })
+      viewer.setTransformSpace(core.gizmoSpace.value)
       core.setViewer(viewer)
     } catch (err) {
       core.setViewer(null)
@@ -1010,11 +1032,13 @@ export function useStudio() {
       gcStartupTimer = null
       void runBlobGc({ trigger: 'startup' })
     }, 1500)
+  })
 
-    ;(function animate() {
-      rafId = requestAnimationFrame(animate)
-      viewer?.render()
-    })()
+  // 3D Gizmo 模式 / 坐标系 / 可交互态与工具状态保持同步
+  watch(core.gizmoMode, (mode) => core.getViewer()?.setTransformMode(mode))
+  watch(core.gizmoSpace, (space) => core.getViewer()?.setTransformSpace(space))
+  watch([core.tool, core.readOnly], ([tool, readOnly]) => {
+    core.getViewer()?.setInteractive(tool === 'select' && !readOnly)
   })
 
   // 外观面板的 8 个展示参数变更后必须同步到 3D 视口
@@ -1038,10 +1062,6 @@ export function useStudio() {
   })
 
   onBeforeUnmount(() => {
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId)
-      rafId = null
-    }
     if (gcStartupTimer !== null) {
       window.clearTimeout(gcStartupTimer)
       gcStartupTimer = null

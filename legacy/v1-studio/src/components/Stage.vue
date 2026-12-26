@@ -24,6 +24,9 @@ const {
   selectedId,
   selectedIds,
   tool,
+  gizmoMode,
+  gizmoSpace,
+  readOnly,
   layout,
   calib,
   imageUrl,
@@ -210,6 +213,25 @@ const hint = computed(() => {
 
     <div class="stage-hud">
       <span class="hud-tool">{{ tool === 'select' ? '选择' : tool === 'pan' ? '平移' : '画框' }}</span>
+      <select
+        v-if="!orthoMax && tool === 'select' && selectedIds.size > 0 && !readOnly"
+        v-model="gizmoMode"
+        class="hud-select"
+        title="3D Gizmo 变换模式"
+      >
+        <option value="translate">3D 移动</option>
+        <option value="rotate">3D 旋转</option>
+        <option value="scale">3D 缩放</option>
+      </select>
+      <select
+        v-if="!orthoMax && tool === 'select' && selectedIds.size > 0 && !readOnly"
+        v-model="gizmoSpace"
+        class="hud-select"
+        title="3D Gizmo 坐标系"
+      >
+        <option value="world">世界坐标</option>
+        <option value="local">局部坐标</option>
+      </select>
       <select
         v-if="tool === 'draw'"
         v-model="currentCategory"

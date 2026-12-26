@@ -1,44 +1,40 @@
 {
-  "name": "label-tool",
+  "name": "ad-ai-label-platform",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
   "type": "module",
   "license": "MIT",
   "packageManager": "pnpm@10.28.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/hesetiema/label-tool.git"
-  },
-  "description": "A learning-oriented 3D point cloud annotation tool built with Vue3 + TS + Three.js, inspired by SUSTechPOINTS",
+  "description": "Autonomous Driving 4D + VLA AI-Native Annotation & Data Flywheel Platform built on @scenio/scene-editor",
   "scripts": {
-    "dev": "vite",
-    "build": "pnpm typecheck && vite build",
-    "preview": "vite preview",
-    "typecheck": "vue-tsc --noEmit",
+    "dev:server": "node --experimental-strip-types apps/server/src/main.ts",
+    "dev:workbench": "vite apps/workbench -c apps/workbench/vite.config.ts",
+    "dev": "vite apps/workbench -c apps/workbench/vite.config.ts",
+    "build": "vue-tsc -p tsconfig.json --noEmit && vite build apps/workbench -c apps/workbench/vite.config.ts",
+    "preview": "vite preview apps/workbench -c apps/workbench/vite.config.ts",
+    "typecheck": "vue-tsc -p tsconfig.json --noEmit",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "test": "pnpm check:layers && vitest run --coverage",
-    "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage",
+    "format": "prettier --write \"packages/**/*.ts\" \"apps/**/*.{ts,vue,css,html}\" \"tests/**/*.ts\"",
+    "format:check": "prettier --check \"packages/**/*.ts\" \"apps/**/*.{ts,vue,css,html}\" \"tests/**/*.ts\"",
     "check:layers": "node scripts/check-layers.mjs",
-    "test:browser": "node scripts/browser/run.mjs",
-    "size": "size-limit",
-    "verify": "pnpm lint && pnpm typecheck && pnpm check:layers && pnpm test && pnpm build && pnpm size"
+    "test": "node scripts/check-layers.mjs && vitest run",
+    "test:coverage": "node scripts/check-layers.mjs && vitest run --coverage",
+    "verify": "node scripts/check-layers.mjs && eslint . --max-warnings 0 && vue-tsc -p tsconfig.json --noEmit && vitest run && vite build apps/workbench -c apps/workbench/vite.config.ts"
   },
   "dependencies": {
-    "three": "^0.171.0",
+    "@scenio/scene-editor": "file:../../220 - Now/scene-studio/packages/scene-editor",
+    "three": "^0.186.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@size-limit/file": "^14.3.0",
     "@types/node": "^22.10.2",
-    "@types/three": "^0.171.0",
+    "@types/three": "^0.186.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "@vitest/coverage-v8": "^5.1.2",
     "esbuild": "^0.25.12",
@@ -59,22 +55,5 @@
     "onlyBuiltDependencies": [
       "esbuild"
     ]
-  },
-  "size-limit": [
-    {
-      "name": "主包 index（gzip）",
-      "path": "dist/assets/index-*.js",
-      "limit": "160 kB"
-    },
-    {
-      "name": "three 分包（gzip，含按需引入的 OrbitControls）",
-      "path": "dist/assets/three-*.js",
-      "limit": "140 kB"
-    },
-    {
-      "name": "样式（gzip）",
-      "path": "dist/assets/index-*.css",
-      "limit": "12 kB"
-    }
-  ]
+  }
 }

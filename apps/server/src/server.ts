@@ -1,0 +1,247 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import {
+  PlatformOrchestrator,
+  createSeededOrchestrator,
+  type CommandOp,
+  type EvalFailureSlice,
+} from '@label-platform/kernel'
+import { SqliteCasPersistence, type SqliteCasOptions } from './storage.ts'
+
+export interface PlatformServerHandle {
+  server: Server
+  orchestrator: PlatformOrchestrator
+  persistence: SqliteCasPersistence
+  close: () => Promise<void>
+}
+
+async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim()
+  if (!raw) return {} as T
+  return JSON.parse(raw) as T
+}
+
+function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
+  const body = JSON.stringify(data)
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  })
+  res.end(body)
+}
+
+export function createPlatformServer(
+  storageOptions: SqliteCasOptions = { dbPath: ':memory:', casDir: null },
+): PlatformServerHandle {
+  const persistence = new SqliteCasPersistence(storageOptions)
+  let orchestrator: PlatformOrchestrator
+
+  if (persistence.hasSeededData()) {
+    orchestrator = new PlatformOrchestrator(persistence.loadState())
+  } else {
+    orchestrator = createSeededOrchestrator()
+    persistence.saveState(orchestrator.exportState())
+  }
+
+  const persist = () => {
+    persistence.saveState(orchestrator.exportState())
+  }
+
+  const buildBootstrapPayload = () => ({
+    metrics: orchestrator.getOverviewMetrics(),
+    ontology: orchestrator.getActiveOntology(),
+    models: orchestrator.listModels(),
+    clips: orchestrator.listClips(),
+    tasks: orchestrator.listTasks(),
+    releases: orchestrator.listReleases(),
+    fleetTriggers: orchestrator.listFleetTriggers(),
+    audits: orchestrator.listAudits(40),
+  })
+
+  const server = createServer(async (req, res) => {
+    if (req.method === 'OPTIONS') {
+      sendJson(res, 204, {})
+      return
+    }
+
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const pathname = url.pathname
+    const method = req.method ?? 'GET'
+
+    try {
+      if (method === 'GET' && pathname === '/api/health') {
+        sendJson(res, 200, {
+          ok: true,
+          storage: 'node:sqlite + sha256-cas',
+          ontologyVersion: orchestrator.getActiveOntology().version,
+        })
+        return
+      }
+
+      if (method === 'GET' && pathname === '/api/bootstrap') {
+        sendJson(res, 200, buildBootstrapPayload())
+        return
+      }
+
+      if (method === 'POST' && pathname === '/api/reset-demo') {
+        orchestrator = createSeededOrchestrator()
+        persist()
+        sendJson(res, 200, buildBootstrapPayload())
+        return
+      }
+
+      if (method === 'POST' && pathname === '/api/curation/funnel') {
+        const body = await readJsonBody<{
+          boostQueryText?: string
+          boostTags?: string[]
+          threshold?: number
+        }>(req)
+        const clips = orchestrator.runCurationFunnel(body)
+        persist()
+        sendJson(res, 200, { clips, metrics: orchestrator.getOverviewMetrics() })
+        return
+      }
+
+      // GET /api/clips/:clipId/workspace
+      const wsMatch = pathname.match(/^\/api\/clips\/([^/]+)\/workspace$/)
+      if (method === 'GET' && wsMatch) {
+        const clipId = decodeURIComponent(wsMatch[1])
+        const branch = url.searchParams.get('branch') ?? undefined
+        const frameIdx = Number(url.searchParams.get('frameIdx') ?? '0')
+        const bundle = orchestrator.getClipWorkspaceBundle(clipId, branch, frameIdx)
+        sendJson(res, 200, bundle)
+        return
+      }
+
+      // GET /api/clips/:clipId/commits
+      const commitsMatch = pathname.match(/^\/api\/clips\/([^/]+)\/commits$/)
+      if (method === 'GET' && commitsMatch) {
+        const clipId = decodeURIComponent(commitsMatch[1])
+        sendJson(res, 200, {
+          clipId,
+          branches: orchestrator.getClipBranches(clipId),
+          commits: orchestrator.listClipCommits(clipId),
+        })
+        return
+      }
+
+      // POST /api/tasks/:taskId/claim
+      const claimMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/claim$/)
+      if (method === 'POST' && claimMatch) {
+        const taskId = decodeURIComponent(claimMatch[1])
+        const body = await readJsonBody<{ assigneeId: string }>(req)
+        const task = orchestrator.claimTask(taskId, body.assigneeId || 'annotator-01')
+        persist()
+        sendJson(res, 200, { task })
+        return
+      }
+
+      // POST /api/tasks/:taskId/ops
+      const opsMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/ops$/)
+      if (method === 'POST' && opsMatch) {
+        const taskId = decodeURIComponent(opsMatch[1])
+        const body = await readJsonBody<{
+          actorId: string
+          baseCommitHash: string
+          ops: CommandOp[]
+          submitForReview?: boolean
+          message?: string
+        }>(req)
+        const result = orchestrator.submitTaskOps({
+          taskId,
+          actorId: body.actorId || 'annotator-01',
+          baseCommitHash: body.baseCommitHash,
+          ops: body.ops ?? [],
+          submitForReview: body.submitForReview,
+          message: body.message,
+        })
+        persist()
+        sendJson(res, 200, result)
+        return
+      }
+
+      // POST /api/tasks/:taskId/review
+      const reviewMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/review$/)
+      if (method === 'POST' && reviewMatch) {
+        const taskId = decodeURIComponent(reviewMatch[1])
+        const body = await readJsonBody<{
+          reviewerId: string
+          verdict: 'approve' | 'reject'
+          reasonCode?: string
+          comment: string
+        }>(req)
+        const task = orchestrator.reviewTask({
+          taskId,
+          reviewerId: body.reviewerId || 'qa-lead-01',
+          verdict: body.verdict,
+          reasonCode: body.reasonCode,
+          comment: body.comment || 'QA Review Completed',
+        })
+        persist()
+        sendJson(res, 200, { task, metrics: orchestrator.getOverviewMetrics() })
+        return
+      }
+
+      // POST /api/releases
+      if (method === 'POST' && pathname === '/api/releases') {
+        const body = await readJsonBody<{ versionTag: string; includeSynthetic?: boolean }>(req)
+        const release = orchestrator.createDatasetRelease({
+          versionTag: body.versionTag || `ad-4d-vla-${Date.now()}`,
+          includeSynthetic: Boolean(body.includeSynthetic),
+        })
+        persist()
+        sendJson(res, 201, { release })
+        return
+      }
+
+      // POST /api/flywheel/eval-feedback
+      if (method === 'POST' && pathname === '/api/flywheel/eval-feedback') {
+        const slice = await readJsonBody<EvalFailureSlice>(req)
+        const feedback = orchestrator.submitEvalFailureSlice(slice)
+        persist()
+        sendJson(res, 200, {
+          feedback,
+          bootstrap: buildBootstrapPayload(),
+        })
+        return
+      }
+
+      sendJson(res, 404, { error: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const status =
+        msg.startsWith('CONFLICT:') || msg.startsWith('GATE_BLOCKED:') || msg.startsWith('QA_APPROVE_DENIED:')
+          ? 409
+          : msg.includes('not found')
+            ? 404
+            : 400
+      sendJson(res, status, { error: 'DOMAIN_ERROR', message: msg })
+    }
+  })
+
+  return {
+    server,
+    get orchestrator() {
+      return orchestrator
+    },
+    persistence,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        if (!server.listening) {
+          persistence.close()
+          resolve()
+          return
+        }
+        server.close((err) => {
+          persistence.close()
+          if (err) reject(err)
+          else resolve()
+        })
+      }),
+  }
+}
