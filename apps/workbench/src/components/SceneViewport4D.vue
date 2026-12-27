@@ -13,6 +13,7 @@ import {
   type ProjectedAnnotation,
 } from '@scenio/scene-editor/three'
 import { projectBoxToCamera, type CameraCalibration } from '@label-platform/pointcloud-io'
+import { resolveShortcutAction } from '../interaction/shortcutManager'
 import {
   TRACK_OBB_FACTORY,
   create4DSceneDocument,
@@ -60,7 +61,6 @@ let measurePlugin: MeasurePlugin | null = null
 let annotationPlugin: AnnotationPlugin | null = null
 let mountedClipId = ''
 let editorReady = false
-let focusedIssueIndex = -1
 
 const activeCameraUri = computed(() => store.state.workspace?.frameRef.cameraUri ?? '')
 
@@ -336,38 +336,95 @@ async function syncAllSceneLayers() {
 
 function handleKeyDown(e: KeyboardEvent) {
   const tag = (e.target as HTMLElement | null)?.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-  if (e.key === 'Tab') {
-    const open = store.openIssues.value
-    if (open.length > 0) {
-      e.preventDefault()
-      focusedIssueIndex = (focusedIssueIndex + 1) % open.length
-      jumpToIssuePin(open[focusedIssueIndex].issueId)
-    }
-  } else if (e.key === 'Enter') {
-    const open = store.openIssues.value
-    if (open.length > 0) {
-      const target = open[Math.max(0, focusedIssueIndex % open.length)]
-      if (target) {
-        e.preventDefault()
-        void store.applyIssueSuggestedFix(target)
+  const action = resolveShortcutAction(
+    {
+      key: e.key,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+    },
+    {
+      mode: store.state.userRole === 'qa_reviewer' ? 'qc' : 'annotate',
+      hasSelection: Boolean(store.selectedPrimaryBox.value),
+      rejectPickerOpen: Boolean(store.state.rejectPickerTrackId),
+      helpOpen: store.state.showShortcutHelp,
+      isTypingInInput: tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT',
+    },
+  )
+
+  if (action.type === 'NONE') return
+  e.preventDefault()
+
+  switch (action.type) {
+    case 'TOGGLE_HELP':
+      store.state.showShortcutHelp = !store.state.showShortcutHelp
+      break
+    case 'CLOSE_MODAL':
+      store.state.rejectPickerTrackId = null
+      store.state.showShortcutHelp = false
+      break
+    case 'FRAME_PREV':
+      void store.setFrame(store.state.frameIdx - 1)
+      break
+    case 'FRAME_NEXT':
+      void store.setFrame(store.state.frameIdx + 1)
+      break
+    case 'TOGGLE_PLAY':
+      store.togglePlayback()
+      break
+    case 'UNDO':
+      store.undoLocal()
+      break
+    case 'REDO':
+      store.redoLocal()
+      break
+    case 'TRIAGE_ACCEPT_NEXT':
+      store.acceptAndNextPrelabel()
+      break
+    case 'ENTER_EDIT_MODE':
+      applyGizmoMode('translate')
+      break
+    case 'OPEN_REJECT_PICKER':
+      store.openRejectPicker()
+      break
+    case 'PICK_REJECT_REASON':
+      if (store.state.rejectPickerTrackId) {
+        store.rejectPrelabelWithReason(store.state.rejectPickerTrackId, action.reasonCode)
       }
+      break
+    case 'SET_GIZMO':
+      applyGizmoMode(action.mode)
+      break
+    case 'SET_CATEGORY_INDEX':
+      store.setSelectedCategoryByIndex(action.index)
+      break
+    case 'PCA_FIT':
+      void store.autoFitSelectedBox()
+      break
+    case 'PROPAGATE_4D':
+      void store.propagateSelectedTrackForward()
+      break
+    case 'CLUSTER_BOX':
+      void store.clusterCreateBoxAt()
+      break
+    case 'SUBMIT_AND_NEXT_FRAME':
+      void store.submitFrameAndNext()
+      break
+    case 'QC_TOGGLE_DIFF':
+      store.state.qcShowDiff = !store.state.qcShowDiff
+      break
+    case 'QC_NEXT_DIFF':
+    case 'QC_PREV_DIFF': {
+      const boxes = store.frameBoxes.value
+      if (boxes.length === 0) break
+      const cur = boxes.findIndex((b) => b.trackId === store.state.selectedTrackIds[0])
+      const delta = action.type === 'QC_NEXT_DIFF' ? 1 : -1
+      const next = boxes[((cur < 0 ? 0 : cur + delta) + boxes.length) % boxes.length]
+      store.setSelectedTracks([next.trackId])
+      editorRef.value?.select([next.trackId])
+      break
     }
-  } else if (e.key === 'g' || e.key === 'G') applyGizmoMode('translate')
-  else if (e.key === 'r' || e.key === 'R') applyGizmoMode('rotate')
-  else if (e.key === 's' || e.key === 'S') applyGizmoMode('scale')
-  else if ((e.key === 'a' || e.key === 'A') && store.selectedPrimaryBox.value) {
-    void store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'accepted')
-  } else if ((e.key === 'x' || e.key === 'X') && store.selectedPrimaryBox.value) {
-    void store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'rejected')
-  } else if ((e.key === 'p' || e.key === 'P') && store.selectedPrimaryBox.value) {
-    void store.propagateSelectedTrackForward()
-  } else if ((e.key === 'c' || e.key === 'C') && e.shiftKey) {
-    void store.clusterCreateBoxAt()
-  } else if (e.key === 'f' && e.shiftKey) void store.autoFitSelectedBox()
-  else if (e.key === ' ') {
-    e.preventDefault()
-    store.togglePlayback()
   }
 }
 

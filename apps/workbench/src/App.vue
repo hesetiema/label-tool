@@ -3,7 +3,9 @@ import { computed, onMounted } from 'vue'
 import AssetsReleaseView from './components/AssetsReleaseView.vue'
 import CurationLakeView from './components/CurationLakeView.vue'
 import FlywheelGovernanceView from './components/FlywheelGovernanceView.vue'
+import RejectReasonBar from './components/RejectReasonBar.vue'
 import SceneViewport4D from './components/SceneViewport4D.vue'
+import ShortcutHelpModal from './components/ShortcutHelpModal.vue'
 import StudioRightPanel from './components/StudioRightPanel.vue'
 import Timeline4DVla from './components/Timeline4DVla.vue'
 import { usePlatformStore } from './state/usePlatformStore'
@@ -105,9 +107,27 @@ onMounted(() => {
           </button>
         </div>
 
+        <button
+          v-if="store.state.activeNav === 'studio'"
+          title="快捷键速查 (?)"
+          @click="store.state.showShortcutHelp = !store.state.showShortcutHelp"
+        >
+          快捷键 ?
+        </button>
+
+        <button
+          title="切换暗色 / 浅色主题 (Precision Telemetry)"
+          @click="store.toggleTheme()"
+        >
+          {{ store.state.theme === 'dark' ? '浅色' : '暗色' }}
+        </button>
+
         <button class="ghost-btn" @click="store.resetAllDemoData()">重置种子</button>
       </div>
     </header>
+
+    <ShortcutHelpModal />
+    <RejectReasonBar />
 
     <!-- Toast Notification Banner -->
     <div

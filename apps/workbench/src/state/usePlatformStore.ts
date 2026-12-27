@@ -2,11 +2,13 @@ import { computed, reactive } from 'vue'
 import {
   deriveOccupancyForFrame,
   deriveSceneFlowForFrame,
+  evaluateQualityGate,
   exportClipToOpenLabel,
   extractTrackTrajectories,
   materializeFrameBoxes,
   planTrackPropagationOps,
   type AnnotationCommit,
+  type AnnotationSnapshot,
   type CommandOp,
   type EvalFailureSlice,
   type InstructionSegment,
@@ -25,21 +27,32 @@ import {
   type BootstrapPayload,
   type WorkspaceBundle,
 } from '../api/platformClient'
+import { LocalCommandHistory } from '../interaction/commandHistory'
 
 export type NavSection = 'studio' | 'curation' | 'releases' | 'flywheel'
 export type UserRole = 'annotator' | 'qa_reviewer'
 
 const client = new PlatformApiClient()
+const history = new LocalCommandHistory(50)
 
 const state = reactive({
   initialized: false,
   loading: false,
   backendMode: 'local_isomorphic' as 'remote_sqlite_cas' | 'local_isomorphic',
+  theme: 'dark' as 'dark' | 'light',
   activeNav: 'studio' as NavSection,
   userRole: 'annotator' as UserRole,
   actorId: 'annotator-chen',
   toastMessage: '',
   toastKind: 'info' as 'info' | 'success' | 'error',
+
+  showShortcutHelp: false,
+  rejectPickerTrackId: null as string | null,
+  pendingSyncCount: 0,
+  canUndo: false,
+  canRedo: false,
+  lockedFrames: {} as Record<string, boolean>,
+  qcShowDiff: true,
 
   bootstrap: null as BootstrapPayload | null,
   activeClipId: 'clip-urban-000970',
@@ -55,7 +68,14 @@ const state = reactive({
 
 let playTimer: ReturnType<typeof setInterval> | null = null
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+let batchFlushTimer: ReturnType<typeof setTimeout> | null = null
 let taskSessionStartMs = Date.now()
+
+function syncHistoryFlags(): void {
+  state.canUndo = history.canUndo
+  state.canRedo = history.canRedo
+  state.pendingSyncCount = history.pendingCount
+}
 
 function consumeActiveDurationDeltaMs(): number {
   const now = Date.now()
@@ -144,6 +164,9 @@ export function usePlatformStore() {
     const ws = await client.fetchWorkspace(clipId, branch, frameIdx)
     state.workspace = ws
     state.activeBranch = ws.commit?.branch ?? ''
+    history.reset(ws.snapshot)
+    syncHistoryFlags()
+    state.rejectPickerTrackId = null
     state.pointCloud = await client.loadFramePointCloud(ws)
     client.prefetchFramePointCloud(ws, frameIdx + 1)
     const commitHistory = await client.fetchClipCommits(clipId)
@@ -225,12 +248,248 @@ export function usePlatformStore() {
   function setRole(role: UserRole): void {
     state.userRole = role
     state.actorId = role === 'annotator' ? 'annotator-chen' : 'qa-arbitrator-lin'
+    state.rejectPickerTrackId = null
     notify(
       role === 'annotator'
-        ? '已切换为「HITL 精修标注员」视角'
-        : '已切换为「QA 复核与仲裁专家」视角',
+        ? '标注模式：确认本帧预标注 → 提交后本帧锁定，自动跳到下一帧'
+        : '质检模式：只读查看被驳回对象与返修 Diff，驳回必须填写原因',
       'info',
     )
+  }
+
+  function toggleTheme(): void {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark'
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = state.theme
+    }
+  }
+
+  function applySnapshotLocally(nextSnapshot: AnnotationSnapshot): void {
+    const ws = state.workspace
+    if (!ws) return
+    const nextGate = evaluateQualityGate({
+      clip: ws.clip,
+      snapshot: nextSnapshot,
+      commitHash: ws.activeCommitHash || 'local-optimistic',
+      ontology: ws.ontology,
+    })
+    const sceneFlow = deriveSceneFlowForFrame(nextSnapshot.world, ws.frameRef.timestampMs)
+    state.workspace = {
+      ...ws,
+      snapshot: nextSnapshot,
+      gateReport: nextGate,
+      derived: {
+        ...ws.derived,
+        sceneFlow,
+      },
+    }
+  }
+
+  function scheduleBatchFlush(): void {
+    if (batchFlushTimer) clearTimeout(batchFlushTimer)
+    batchFlushTimer = setTimeout(() => {
+      batchFlushTimer = null
+      if (history.pendingCount > 0) {
+        void flushPendingOps()
+      }
+    }, 1200)
+  }
+
+  function applyLocalOps(ops: CommandOp[], message: string): boolean {
+    const ws = state.workspace
+    if (!ws) return false
+    if (state.userRole === 'qa_reviewer') {
+      notify('质检模式下画布只读，请切回「标注」模式修改或使用「驳回返修」', 'info')
+      return false
+    }
+    if (!history.snapshot) {
+      history.reset(ws.snapshot)
+    }
+    const { nextSnapshot } = history.applyLocal(ops, message)
+    applySnapshotLocally(nextSnapshot)
+    syncHistoryFlags()
+    if (ws.task) {
+      scheduleBatchFlush()
+    }
+    return true
+  }
+
+  async function flushPendingOps(
+    options: { submitForReview?: boolean; message?: string } = {},
+  ): Promise<boolean> {
+    if (batchFlushTimer) {
+      clearTimeout(batchFlushTimer)
+      batchFlushTimer = null
+    }
+    const ws = state.workspace
+    if (!ws?.task) {
+      history.takePendingBatch()
+      syncHistoryFlags()
+      return false
+    }
+    const { ops, summaryMessage } = history.takePendingBatch()
+    syncHistoryFlags()
+    if (ops.length === 0 && !options.submitForReview) return true
+
+    try {
+      if (ws.task.status === 'queued' || ws.task.status === 'rejected_rework') {
+        await client.claimTask(ws.task.taskId, state.actorId)
+      }
+      const activeDurationMsDelta = consumeActiveDurationDeltaMs()
+      const res = await client.submitTaskOps({
+        taskId: ws.task.taskId,
+        actorId: state.actorId,
+        baseCommitHash: ws.task.headCommitHash,
+        ops,
+        submitForReview: options.submitForReview,
+        activeDurationMsDelta,
+        message: options.message ?? summaryMessage,
+      })
+      // Patch workspace head & task in place without reloading point cloud!
+      if (state.workspace && state.workspace.clip.clipId === ws.clip.clipId) {
+        state.workspace = {
+          ...state.workspace,
+          activeCommitHash: res.commit.commitHash,
+          commit: res.commit,
+          gateReport: res.gateReport,
+          task: res.task,
+        }
+        state.activeBranch = res.commit.branch
+      }
+      void refreshBootstrap()
+      if (options.submitForReview) {
+        notify(`二次门禁校验通过，已提交 QA 复核 (${res.commit.commitHash.slice(0, 8)})`, 'success')
+      }
+      return true
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error')
+      return false
+    }
+  }
+
+  function undoLocal(): void {
+    const res = history.undo()
+    if (!res) {
+      notify('没有可撤销的操作', 'info')
+      return
+    }
+    applySnapshotLocally(res.snapshot)
+    syncHistoryFlags()
+    notify(`已撤销: ${res.undoneMessage}`, 'info')
+  }
+
+  function redoLocal(): void {
+    const res = history.redo()
+    if (!res) {
+      notify('没有可重做的操作', 'info')
+      return
+    }
+    applySnapshotLocally(res.snapshot)
+    syncHistoryFlags()
+    notify(`已重做: ${res.redoneMessage}`, 'info')
+  }
+
+  function acceptAndNextPrelabel(): void {
+    const boxes = frameBoxes.value
+    const pending = boxes.filter((b) => !b.reviewState || b.reviewState === 'pending')
+    const currentSel = state.selectedTrackIds[0]
+    const target =
+      (currentSel ? pending.find((b) => b.trackId === currentSel) : undefined) ?? pending[0]
+    if (!target) {
+      notify('当前帧所有预标注已确认完毕，按 Ctrl+Enter 提交并跳至下一帧', 'success')
+      return
+    }
+    const ok = applyLocalOps(
+      [
+        {
+          op: 'REVIEW_PRELABEL_TRACK',
+          trackId: target.trackId,
+          decision: 'accepted',
+          actorId: state.actorId,
+        },
+      ],
+      `接受预标注 (${target.trackId})`,
+    )
+    if (!ok) return
+    // Automatically advance selection to next remaining pending track
+    const remaining = frameBoxes.value.filter((b) => !b.reviewState || b.reviewState === 'pending')
+    state.selectedTrackIds = remaining.length > 0 ? [remaining[0].trackId] : []
+  }
+
+  function openRejectPicker(trackId?: string): void {
+    if (state.userRole === 'qa_reviewer') {
+      notify('质检模式下请使用右侧「驳回返修」面板', 'info')
+      return
+    }
+    const tid = trackId ?? state.selectedTrackIds[0]
+    if (!tid) {
+      notify('请先选中一个目标框再执行拒绝 (X)', 'info')
+      return
+    }
+    state.rejectPickerTrackId = tid
+  }
+
+  function rejectPrelabelWithReason(trackId: string, reasonCode: string): boolean {
+    const trimmed = reasonCode.trim()
+    if (!trimmed) {
+      notify('拒绝预标注必须选择原因码', 'error')
+      return false
+    }
+    const ok = applyLocalOps(
+      [
+        {
+          op: 'REVIEW_PRELABEL_TRACK',
+          trackId,
+          decision: 'rejected',
+          actorId: state.actorId,
+          reasonCode: trimmed,
+        },
+      ],
+      `拒绝预标注 (${trackId} · ${trimmed})`,
+    )
+    state.rejectPickerTrackId = null
+    if (ok) {
+      const remaining = frameBoxes.value.filter(
+        (b) => !b.reviewState || b.reviewState === 'pending',
+      )
+      state.selectedTrackIds = remaining.length > 0 ? [remaining[0].trackId] : []
+    }
+    return ok
+  }
+
+  function setSelectedCategoryByIndex(index: number): void {
+    const ws = state.workspace
+    const box = selectedPrimaryBox.value
+    if (!ws || !box) return
+    const cats = Object.values(ws.ontology.categories)
+    const rule = cats[index]
+    if (!rule) return
+    applyLocalOps(
+      [
+        {
+          op: 'UPDATE_TRACK_META',
+          trackId: box.trackId,
+          category: rule.category,
+          canonicalSize: [...rule.defaultSize],
+        },
+      ],
+      `快捷修改类别 ${box.trackId} → ${rule.displayName}`,
+    )
+  }
+
+  async function submitFrameAndNext(): Promise<void> {
+    const ws = state.workspace
+    if (!ws) return
+    await flushPendingOps({ message: `锁定并提交第 ${ws.frameIdx + 1} 帧` })
+    state.lockedFrames[`${ws.clip.clipId}:${ws.frameIdx}`] = true
+    const total = ws.clip.timeline.length
+    if (total > 1) {
+      const nextIdx = (ws.frameIdx + 1) % total
+      await setFrame(nextIdx)
+      notify(`已锁定 F${ws.frameIdx} 并切换至 F${nextIdx + 1} / ${total}`, 'success')
+    } else {
+      notify(`当前帧已锁定并同步至服务端`, 'success')
+    }
   }
 
   function setSelectedTracks(ids: readonly string[]): void {
@@ -619,7 +878,17 @@ export function usePlatformStore() {
     ensureFrameOccupancy,
     togglePlayback,
     setRole,
+    toggleTheme,
     setSelectedTracks,
+    applyLocalOps,
+    flushPendingOps,
+    undoLocal,
+    redoLocal,
+    acceptAndNextPrelabel,
+    openRejectPicker,
+    rejectPrelabelWithReason,
+    setSelectedCategoryByIndex,
+    submitFrameAndNext,
     claimCurrentTask,
     commitOps,
     applyIssueSuggestedFix,
