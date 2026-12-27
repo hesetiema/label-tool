@@ -5,7 +5,7 @@ import type {
   PointCloudData,
   ProjectedBox2D,
   Vec3Tuple,
-} from './types'
+} from './types.ts'
 
 /**
  * Compute 8 corners of a Z-up OrientedBox3D:

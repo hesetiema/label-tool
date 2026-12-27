@@ -5,7 +5,11 @@ import {
   type CommandOp,
   type EvalFailureSlice,
 } from '@label-platform/kernel'
-import { SqliteCasPersistence, type SqliteCasOptions } from './storage.ts'
+import {
+  SqliteCasPersistence,
+  type CommitDeltaPayload,
+  type SqliteCasOptions,
+} from './storage.ts'
 
 export interface PlatformServerHandle {
   server: Server
@@ -48,7 +52,7 @@ export function createPlatformServer(
     persistence.saveState(orchestrator.exportState())
   }
 
-  const persist = () => {
+  const persistFullState = () => {
     persistence.saveState(orchestrator.exportState())
   }
 
@@ -79,7 +83,7 @@ export function createPlatformServer(
       if (method === 'GET' && pathname === '/api/health') {
         sendJson(res, 200, {
           ok: true,
-          storage: 'node:sqlite + sha256-cas',
+          storage: `node:sqlite (${persistence.getJournalMode()}) + native-sha256-cas`,
           ontologyVersion: orchestrator.getActiveOntology().version,
         })
         return
@@ -92,7 +96,7 @@ export function createPlatformServer(
 
       if (method === 'POST' && pathname === '/api/reset-demo') {
         orchestrator = createSeededOrchestrator()
-        persist()
+        persistFullState()
         sendJson(res, 200, buildBootstrapPayload())
         return
       }
@@ -103,8 +107,9 @@ export function createPlatformServer(
           boostTags?: string[]
           threshold?: number
         }>(req)
+        const auditStart = orchestrator.getAuditCount()
         const clips = orchestrator.runCurationFunnel(body)
-        persist()
+        persistence.saveClipsAndCurationDelta(clips, orchestrator.listAuditsSince(auditStart))
         sendJson(res, 200, { clips, metrics: orchestrator.getOverviewMetrics() })
         return
       }
@@ -137,8 +142,20 @@ export function createPlatformServer(
       if (method === 'POST' && prelabelMatch) {
         const clipId = decodeURIComponent(prelabelMatch[1])
         const body = await readJsonBody<{ modelId?: string }>(req)
+        const auditStart = orchestrator.getAuditCount()
         const result = orchestrator.runPrelabelForClip(clipId, body.modelId)
-        persist()
+        const snap = orchestrator.getSnapshot(result.commit.commitHash)
+        if (snap) {
+          persistence.saveCommitDelta({
+            commit: result.commit,
+            snapshot: snap,
+            gateReport: result.gateReport,
+            branches: orchestrator.getClipBranches(clipId),
+            task: result.spawnedTask,
+            costLedger: orchestrator.getCostLedger(clipId),
+            audits: orchestrator.listAuditsSince(auditStart),
+          })
+        }
         sendJson(res, 200, {
           ...result,
           coreMetrics: orchestrator.getCoreLoopMetrics(),
@@ -152,7 +169,7 @@ export function createPlatformServer(
         const taskId = decodeURIComponent(claimMatch[1])
         const body = await readJsonBody<{ assigneeId: string }>(req)
         const task = orchestrator.claimTask(taskId, body.assigneeId || 'annotator-01')
-        persist()
+        persistence.saveTaskDelta({ task })
         sendJson(res, 200, { task })
         return
       }
@@ -169,6 +186,7 @@ export function createPlatformServer(
           activeDurationMsDelta?: number
           message?: string
         }>(req)
+        const auditStart = orchestrator.getAuditCount()
         const result = orchestrator.submitTaskOps({
           taskId,
           actorId: body.actorId || 'annotator-01',
@@ -178,7 +196,18 @@ export function createPlatformServer(
           activeDurationMsDelta: body.activeDurationMsDelta,
           message: body.message,
         })
-        persist()
+        const snap = orchestrator.getSnapshot(result.commit.commitHash)
+        if (snap) {
+          persistence.saveCommitDelta({
+            commit: result.commit,
+            snapshot: snap,
+            gateReport: result.gateReport,
+            branches: orchestrator.getClipBranches(result.commit.clipId),
+            task: result.task,
+            costLedger: orchestrator.getCostLedger(result.commit.clipId),
+            audits: orchestrator.listAuditsSince(auditStart),
+          })
+        }
         sendJson(res, 200, { ...result, coreMetrics: orchestrator.getCoreLoopMetrics() })
         return
       }
@@ -194,6 +223,7 @@ export function createPlatformServer(
           comment: string
           activeDurationMsDelta?: number
         }>(req)
+        const auditStart = orchestrator.getAuditCount()
         const task = orchestrator.reviewTask({
           taskId,
           reviewerId: body.reviewerId || 'qa-lead-01',
@@ -202,7 +232,12 @@ export function createPlatformServer(
           comment: body.comment || 'QA Review Completed',
           activeDurationMsDelta: body.activeDurationMsDelta,
         })
-        persist()
+        persistence.saveTaskDelta({
+          task,
+          branches: orchestrator.getClipBranches(task.clipId),
+          costLedger: orchestrator.getCostLedger(task.clipId),
+          audits: orchestrator.listAuditsSince(auditStart),
+        })
         sendJson(res, 200, {
           task,
           metrics: orchestrator.getOverviewMetrics(),
@@ -214,19 +249,25 @@ export function createPlatformServer(
       // POST /api/releases
       if (method === 'POST' && pathname === '/api/releases') {
         const body = await readJsonBody<{ versionTag: string; includeSynthetic?: boolean }>(req)
+        const auditStart = orchestrator.getAuditCount()
         const release = orchestrator.createDatasetRelease({
           versionTag: body.versionTag || `ad-4d-vla-${Date.now()}`,
           includeSynthetic: Boolean(body.includeSynthetic),
         })
-        persist()
+        persistence.saveReleaseDelta(release, orchestrator.listAuditsSince(auditStart))
         sendJson(res, 201, { release })
         return
       }
 
       // POST /api/flywheel/retrain-prelabel
       if (method === 'POST' && pathname === '/api/flywheel/retrain-prelabel') {
+        const auditStart = orchestrator.getAuditCount()
         const result = orchestrator.runFeedbackRetrainFromDiffs()
-        persist()
+        persistence.saveFeedbackRetrainDelta({
+          model: result.newModel,
+          batch: result.batch,
+          audits: orchestrator.listAuditsSince(auditStart),
+        })
         sendJson(res, 200, {
           ...result,
           bootstrap: buildBootstrapPayload(),
@@ -237,8 +278,33 @@ export function createPlatformServer(
       // POST /api/flywheel/eval-feedback
       if (method === 'POST' && pathname === '/api/flywheel/eval-feedback') {
         const slice = await readJsonBody<EvalFailureSlice>(req)
+        const auditStart = orchestrator.getAuditCount()
         const feedback = orchestrator.submitEvalFailureSlice(slice)
-        persist()
+        const promotedCommits: CommitDeltaPayload[] = []
+        for (const clipId of feedback.fastLoopPromotedClipIds) {
+          const branches = orchestrator.getClipBranches(clipId)
+          const preHash = branches['auto/prelabel']
+          const commit = preHash ? orchestrator.getCommit(preHash) : undefined
+          const snapshot = preHash ? orchestrator.getSnapshot(preHash) : undefined
+          if (commit && snapshot) {
+            promotedCommits.push({
+              commit,
+              snapshot,
+              gateReport: commit.gateReportId
+                ? orchestrator.getGateReport(commit.gateReportId)
+                : undefined,
+              branches,
+              task: orchestrator.getTask(`task-${clipId}`),
+              costLedger: orchestrator.getCostLedger(clipId),
+            })
+          }
+        }
+        persistence.saveFlywheelDelta({
+          clips: orchestrator.listClips(),
+          fleetTrigger: feedback.slowLoopFleetTrigger,
+          promotedCommits,
+          audits: orchestrator.listAuditsSince(auditStart),
+        })
         sendJson(res, 200, {
           feedback,
           bootstrap: buildBootstrapPayload(),

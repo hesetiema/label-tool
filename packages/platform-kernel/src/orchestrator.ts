@@ -1,10 +1,10 @@
-import { buildAntiLeakageDatasetRelease } from './datasetRelease'
-import { deriveOccupancyForFrame, deriveSceneFlowForFrame } from './derivation'
-import { evaluateQualityGate } from './gateEngine'
-import { hashPayload } from './hash'
-import { curateAndRouteClips, evaluateSensorHealthGate } from './ingestAndCuration'
-import { computeSnapshotConsistency, extractCorrectionDiff } from './metrics'
-import { DEFAULT_ONTOLOGY_V2_1 } from './ontology'
+import { buildAntiLeakageDatasetRelease } from './datasetRelease.ts'
+import { deriveOccupancyForFrame, deriveSceneFlowForFrame } from './derivation.ts'
+import { evaluateQualityGate } from './gateEngine.ts'
+import { hashPayload } from './hash.ts'
+import { curateAndRouteClips, evaluateSensorHealthGate } from './ingestAndCuration.ts'
+import { computeSnapshotConsistency, extractCorrectionDiff } from './metrics.ts'
+import { DEFAULT_ONTOLOGY_V2_1 } from './ontology.ts'
 import type {
   AnnotationCommit,
   AnnotationSnapshot,
@@ -23,8 +23,8 @@ import type {
   TransformRunAudit,
   WorkSkill,
   WorkTask,
-} from './schema'
-import { applyCommandOps, cloneSnapshot, createEmptySnapshot, threeWayMergeOps } from './world4d'
+} from './schema.ts'
+import { applyCommandOps, cloneSnapshot, createEmptySnapshot, threeWayMergeOps } from './world4d.ts'
 
 export interface PlatformPersistentState {
   ontologies: Record<string, OntologySpec>
@@ -147,6 +147,26 @@ export class PlatformOrchestrator {
 
   listAudits(limit = 50): TransformRunAudit[] {
     return [...this.state.audits].slice(-limit).reverse()
+  }
+
+  getAuditCount(): number {
+    return this.state.audits.length
+  }
+
+  listAuditsSince(startIndex: number): TransformRunAudit[] {
+    return this.state.audits.slice(Math.max(0, startIndex))
+  }
+
+  getCommit(commitHash: string): AnnotationCommit | undefined {
+    return this.state.commits[commitHash]
+  }
+
+  getSnapshot(commitHash: string): AnnotationSnapshot | undefined {
+    return this.state.snapshotsByCommit[commitHash]
+  }
+
+  getGateReport(reportId: string): GateReport | undefined {
+    return this.state.gateReports[reportId]
   }
 
   listClipCommits(clipId: string): AnnotationCommit[] {

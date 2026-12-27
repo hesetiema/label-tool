@@ -1,7 +1,8 @@
-import { DEFAULT_ONTOLOGY_V2_1 } from './ontology'
-import { PlatformOrchestrator } from './orchestrator'
-import type { AnnotationSnapshot, TimelineFrameRef } from './schema'
-import { createEmptySnapshot } from './world4d'
+import { DEFAULT_ONTOLOGY_V2_1 } from './ontology.ts'
+import { PlatformOrchestrator } from './orchestrator.ts'
+import { buildReal000970ClipAndSnapshot } from './real000970.ts'
+import type { AnnotationSnapshot, TimelineFrameRef } from './schema.ts'
+import { createEmptySnapshot } from './world4d.ts'
 
 function buildTimeline(
   frameCount: number,
@@ -103,7 +104,7 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
           modality: 'lidar',
           calibId: 'calib-veh07-2026Q4-rev2',
           extrinsic: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-          streamUri: '/data/000970.pcd',
+          streamUri: 'cas://lidar/clip-urban-000970',
         },
         cam_front: {
           sensorId: 'cam_front',
@@ -111,13 +112,12 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
           calibId: 'calib-veh07-2026Q4-rev2',
           extrinsic: DEFAULT_FRONT_CALIB_EXTRINSIC,
           intrinsic: DEFAULT_FRONT_CALIB_INTRINSIC,
-          streamUri: '/data/front_000970.jpg',
+          imageWidth: 1920,
+          imageHeight: 1080,
+          streamUri: 'cas://camera/clip-urban-000970',
         },
       },
-      timeline: buildTimeline(6, 500, 5.2, {
-        lidarUri: '/data/000970.pcd',
-        cameraUri: '/data/front_000970.jpg',
-      }),
+      timeline: buildTimeline(6, 500, 5.2),
       healthInput: {
         calibId: 'calib-veh07-2026Q4-rev2',
         dynamicExtrinsicDriftDeg: 0.09,
@@ -775,6 +775,17 @@ export function createSeededOrchestrator(baseTimeMs = 1766780000000): PlatformOr
     initialSnapshot: snapGolden,
     isGoldenSeed: true,
     nowMs: baseTimeMs + 7500,
+  })
+
+  // --------------------------------------------------------------------------
+  // Clip 8: Real SUSTechPOINTS 000970 (66,899 pts + 2048x1536 real calib + 24 real boxes)
+  // --------------------------------------------------------------------------
+  const real000970 = buildReal000970ClipAndSnapshot()
+  orch.ingestClip(real000970.rawClip, baseTimeMs + 7800)
+  orch.runPrelabelAndGate({
+    clipId: real000970.rawClip.clipId,
+    initialSnapshot: real000970.snapshot,
+    nowMs: baseTimeMs + 7900,
   })
 
   // Create initial baseline DatasetRelease v2026.12-rc1

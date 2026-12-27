@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_ONTOLOGY_V2_1,
+  REAL_000970_IMAGE_HEIGHT,
+  REAL_000970_IMAGE_WIDTH,
   applyCommandOps,
   buildAntiLeakageDatasetRelease,
   createEmptySnapshot,
@@ -16,6 +18,7 @@ import {
   type CommandOp,
   type OntologySpec,
 } from '@label-platform/kernel'
+import { projectBoxToCamera } from '@label-platform/pointcloud-io'
 
 describe('Five-Layer Platform Kernel (@label-platform/kernel)', () => {
   it('L1 Sensor Health Gate fuses online extrinsic drift and unredacted PII before L2 GPU spend', () => {
@@ -427,5 +430,52 @@ describe('Five-Layer Platform Kernel (@label-platform/kernel)', () => {
     expect(afterRePrelabel.reworkRate).toBeCloseTo(1.0, 2)
     expect(afterRePrelabel.feedbackBatchesCount).toBe(1)
     expect(afterRePrelabel.pendingPrelabelTracks).toBeGreaterThan(0)
+  })
+
+  it('M1 Real SUSTechPOINTS 000970 clip uses tilted ground plane (0 false ground blockers) and real 2048x1536 camera projection', () => {
+    const orch = createSeededOrchestrator()
+    const ws = orch.getClipWorkspaceBundle('clip-sustech-000970')
+
+    // All 24 real SUSTechPOINTS boxes are present and materialized
+    const boxes = materializeFrameBoxes(ws.snapshot.world, 0)
+    expect(boxes).toHaveLength(24)
+
+    // Fitted tilted ground plane prevents false-positive GEOMETRY_GROUND_CONTACT blockers on sloped road
+    const groundIssues = ws.gateReport.residualIssues.filter(
+      (i) => i.ruleCode === 'GEOMETRY_GROUND_CONTACT',
+    )
+    expect(groundIssues).toHaveLength(0)
+
+    // Real front camera calibration projects >= 8 objects cleanly into 2048x1536 image bounds
+    const cam = ws.clip.sensors.cam_front
+    expect(cam.imageWidth).toBe(REAL_000970_IMAGE_WIDTH)
+    expect(cam.imageHeight).toBe(REAL_000970_IMAGE_HEIGHT)
+    let inViewCount = 0
+    for (const box of boxes) {
+      const proj = projectBoxToCamera(
+        {
+          id: box.trackId,
+          category: box.category,
+          center: box.center,
+          size: box.size,
+          yaw: box.yaw,
+        },
+        {
+          calibId: cam.calibId,
+          extrinsic: cam.extrinsic,
+          intrinsic: cam.intrinsic!,
+        },
+      )
+      if (!proj) continue
+      const inBounds = proj.corners.some(
+        (c) =>
+          c.u >= 0 &&
+          c.u <= REAL_000970_IMAGE_WIDTH &&
+          c.v >= 0 &&
+          c.v <= REAL_000970_IMAGE_HEIGHT,
+      )
+      if (inBounds) inViewCount++
+    }
+    expect(inViewCount).toBeGreaterThanOrEqual(8)
   })
 })

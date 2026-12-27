@@ -1,4 +1,4 @@
-import { hashPayload } from './hash'
+import { hashPayload } from './hash.ts'
 import type {
   AnnotationCommit,
   ClipManifest,
@@ -6,7 +6,7 @@ import type {
   DataOrigin,
   DatasetRelease,
   FourTuplePin,
-} from './schema'
+} from './schema.ts'
 
 export interface ReleaseBuildInput {
   versionTag: string

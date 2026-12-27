@@ -3,8 +3,8 @@ import type {
   ConsistencyMetrics,
   CorrectionDiffRecord,
   MaterializedBox4D,
-} from './schema'
-import { materializeFrameBoxes, normalizeAngleRad } from './world4d'
+} from './schema.ts'
+import { materializeFrameBoxes, normalizeAngleRad } from './world4d.ts'
 
 interface Point2D {
   x: number

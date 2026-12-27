@@ -37,6 +37,9 @@ export interface SensorStreamSpec {
   /** 3x3 row-major camera intrinsic */
   intrinsic?: number[]
   distortion?: number[]
+  /** Native camera image resolution in pixels for 3D->2D projection scaling */
+  imageWidth?: number
+  imageHeight?: number
   streamUri: string
 }
 
@@ -193,6 +196,8 @@ export interface StaticEnvironment4D {
   trafficSignals: Record<string, TrafficSignal4D>
   reconstructionLevel: 'rigid_point_agg' | '3dgs_scene'
   reconstructedAssetCasHash?: string
+  /** Optional fitted road ground plane z = a*x + b*y + d (defaults to flat z = 0 when omitted) */
+  groundPlane?: { a: number; b: number; d: number }
 }
 
 export interface WorldState4D {

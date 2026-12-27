@@ -238,8 +238,10 @@ function drawCameraProjectionOverlay() {
     ctx.fillRect(0, 0, w, h)
   }
 
-  const sx = w / 1920
-  const sy = h / 1080
+  const imgW = camSpec?.imageWidth ?? 1920
+  const imgH = camSpec?.imageHeight ?? 1080
+  const sx = w / imgW
+  const sy = h / imgH
   const edges: [number, number][] = [
     [0, 1], [1, 2], [2, 3], [3, 0],
     [4, 5], [5, 6], [6, 7], [7, 4],

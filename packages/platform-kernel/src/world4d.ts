@@ -1,4 +1,4 @@
-import { DEFAULT_ONTOLOGY_V2_1 } from './ontology'
+import { DEFAULT_ONTOLOGY_V2_1 } from './ontology.ts'
 import type {
   AnnotationSnapshot,
   CommandOp,
@@ -9,7 +9,7 @@ import type {
   VisibilitySpan,
   VisibilityState,
   WorldState4D,
-} from './schema'
+} from './schema.ts'
 
 export function normalizeAngleRad(rad: number): number {
   let a = rad

@@ -1,3 +1,3 @@
-export * from './types'
-export * from './pcd'
-export * from './geometry'
+export * from './types.ts'
+export * from './pcd.ts'
+export * from './geometry.ts'

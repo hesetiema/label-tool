@@ -1,4 +1,4 @@
-import type { AnnotationSnapshot, OntologySpec } from './schema'
+import type { AnnotationSnapshot, OntologySpec } from './schema.ts'
 
 export const DEFAULT_ONTOLOGY_V2_1: OntologySpec = {
   ontologyId: 'ad-urban-4d-vla',

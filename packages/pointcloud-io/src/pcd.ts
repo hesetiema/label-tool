@@ -1,4 +1,4 @@
-import type { OrientedBox3D, PointCloudData, Vec3Tuple } from './types'
+import type { OrientedBox3D, PointCloudData, Vec3Tuple } from './types.ts'
 
 interface PcdHeader {
   fields: string[]

@@ -1,12 +1,12 @@
-import { hashPayload } from './hash'
+import { hashPayload } from './hash.ts'
 import type {
   DerivedArtifact,
   HumanOverridePatch,
   OccupancyVoxel,
   SceneFlowVector,
   WorldState4D,
-} from './schema'
-import { materializeFrameBoxes } from './world4d'
+} from './schema.ts'
+import { materializeFrameBoxes } from './world4d.ts'
 
 export function voxelKey(gx: number, gy: number, gz: number): string {
   return `${gx},${gy},${gz}`

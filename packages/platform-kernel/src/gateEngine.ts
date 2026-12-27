@@ -1,4 +1,4 @@
-import { hashPayload } from './hash'
+import { hashPayload } from './hash.ts'
 import type {
   AnnotationSnapshot,
   ClipManifest,
@@ -7,8 +7,8 @@ import type {
   OntologySpec,
   ResidualIssue,
   Vec3,
-} from './schema'
-import { normalizeAngleRad, visibilityAtTimestamp } from './world4d'
+} from './schema.ts'
+import { normalizeAngleRad, visibilityAtTimestamp } from './world4d.ts'
 
 export interface EvaluateGateParams {
   clip: ClipManifest
@@ -145,9 +145,13 @@ export function evaluateQualityGate(params: EvaluateGateParams): GateReport {
       confSum += kf.confidence
       confCount++
 
-      // Floating / underground check
-      const bottomZ = kf.poseWorld.position[2] - kf.size[2] * 0.5
-      if (bottomZ > 0.85 || bottomZ < -0.65) {
+      // Floating / underground check relative to fitted ground plane (defaults to flat z = 0)
+      const gp = snapshot.world.staticEnv.groundPlane
+      const groundZ = gp
+        ? gp.a * kf.poseWorld.position[0] + gp.b * kf.poseWorld.position[1] + gp.d
+        : 0
+      const clearance = kf.poseWorld.position[2] - kf.size[2] * 0.5 - groundZ
+      if (clearance > 0.85 || clearance < -0.65) {
         trackClean = false
         const fixedKf = {
           ...kf,
@@ -156,7 +160,7 @@ export function evaluateQualityGate(params: EvaluateGateParams): GateReport {
             position: [
               kf.poseWorld.position[0],
               kf.poseWorld.position[1],
-              Number((kf.size[2] * 0.5).toFixed(2)),
+              Number((groundZ + kf.size[2] * 0.5).toFixed(2)),
             ] as Vec3,
           },
           source: 'human_edit' as const,
@@ -170,7 +174,7 @@ export function evaluateQualityGate(params: EvaluateGateParams): GateReport {
           timestampMs: kf.timestampMs,
           targetRef: { domain: 'track', id: track.trackId },
           worldAnchor: kf.poseWorld.position,
-          message: `轨迹 ${track.trackId} 在 ${kf.timestampMs}ms 底部离地高度异常 (${bottomZ.toFixed(2)}m，疑似悬空或穿地)`,
+          message: `轨迹 ${track.trackId} 在 ${kf.timestampMs}ms 底部离地高度异常 (${clearance.toFixed(2)}m，疑似悬空或穿地)`,
           suggestedOps: [
             {
               op: 'UPSERT_TRACK_KEYFRAME',

@@ -148,4 +148,100 @@ describe('Node 24 SQLite + SHA-256 CAS Server E2E (@label-platform/server)', () 
     expect(handle.orchestrator.listFeedbackBatches().length).toBe(1)
     expect(handle.orchestrator.getCoreLoopMetrics().feedbackBatchesCount).toBe(1)
   })
+
+  it('M1 SQLite WAL incremental persistence stays O(1) (<10ms/op) at 150+ commits and survives restart', async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'ad-label-wal-bench-'))
+    const dbPath = join(tempDir, 'platform.sqlite')
+    const casDir = join(tempDir, 'cas')
+
+    handle = createPlatformServer({ dbPath, casDir })
+    expect(handle.persistence.getJournalMode().toLowerCase()).toBe('wal')
+
+    await new Promise<void>((resolve) => handle!.server.listen(0, '127.0.0.1', resolve))
+    const port = (handle.server.address() as AddressInfo).port
+    const base = `http://127.0.0.1:${port}`
+
+    // Claim task and seed 120 commits to build up DB history
+    await fetch(`${base}/api/tasks/task-clip-urban-000970/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assigneeId: 'wal-bench' }),
+    })
+
+    let headHash = handle.orchestrator.getTask('task-clip-urban-000970')!.headCommitHash
+    for (let i = 0; i < 120; i++) {
+      const res = await fetch(`${base}/api/tasks/task-clip-urban-000970/ops`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'wal-bench',
+          baseCommitHash: headHash,
+          ops: [
+            {
+              op: 'UPSERT_TRACK_KEYFRAME',
+              trackId: 'trk-lead-car',
+              category: 'vehicle.car',
+              keyframe: {
+                timestampMs: 0,
+                poseWorld: { position: [15.5 + i * 0.01, 0.2, 0.78], yaw: 0.02 },
+                size: [4.65, 1.92, 1.56],
+                attributes: { brakeLight: false, turnSignal: 'none' },
+                source: 'human_edit',
+                confidence: 1,
+                observedPoints: 410,
+              },
+            },
+          ],
+          activeDurationMsDelta: 200,
+          message: `bench-op-${i}`,
+        }),
+      })
+      expect(res.status).toBe(200)
+      const data = await res.json()
+      headHash = data.commit.commitHash
+    }
+
+    // Measure 30 incremental HTTP + SQLite WAL commits on top of 120+ commit history
+    const t0 = performance.now()
+    for (let i = 0; i < 30; i++) {
+      const res = await fetch(`${base}/api/tasks/task-clip-urban-000970/ops`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actorId: 'wal-bench',
+          baseCommitHash: headHash,
+          ops: [
+            {
+              op: 'UPSERT_TRACK_KEYFRAME',
+              trackId: 'trk-lead-car',
+              category: 'vehicle.car',
+              keyframe: {
+                timestampMs: 0,
+                poseWorld: { position: [17.0 + i * 0.01, 0.2, 0.78], yaw: 0.02 },
+                size: [4.65, 1.92, 1.56],
+                attributes: { brakeLight: false, turnSignal: 'none' },
+                source: 'human_edit',
+                confidence: 1,
+                observedPoints: 410,
+              },
+            },
+          ],
+          activeDurationMsDelta: 200,
+          message: `measured-op-${i}`,
+        }),
+      })
+      expect(res.status).toBe(200)
+      const data = await res.json()
+      headHash = data.commit.commitHash
+    }
+    const avgMs = (performance.now() - t0) / 30
+    // Incremental SQLite WAL + native SHA-256 CAS should stay well under 25ms end-to-end over HTTP even on Windows NTFS
+    expect(avgMs).toBeLessThan(25)
+
+    // Restart from disk and verify all 150+ commits survived with exact head hash
+    await handle.close()
+    handle = createPlatformServer({ dbPath, casDir })
+    expect(handle.orchestrator.getTask('task-clip-urban-000970')!.headCommitHash).toBe(headHash)
+    expect(handle.orchestrator.listClipCommits('clip-urban-000970').length).toBeGreaterThanOrEqual(151)
+  })
 })

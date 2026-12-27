@@ -1,4 +1,4 @@
-import type { ClipManifest, CurationDecision, SensorHealthGate } from './schema'
+import type { ClipManifest, CurationDecision, SensorHealthGate } from './schema.ts'
 
 export interface HealthThresholds {
   maxExtrinsicDriftDeg: number
