@@ -4,7 +4,12 @@ import type { InstructionSegment, ResidualIssue, VlaIntentTag } from '@label-pla
 import { usePlatformStore } from '../state/usePlatformStore'
 
 const store = usePlatformStore()
-const activeTab = ref<'residuals' | 'tracks' | 'vla' | 'qa'>('residuals')
+const activeTab = ref<'triage' | 'residuals' | 'vla' | 'qa'>('triage')
+
+const pendingBoxes = computed(() =>
+  store.frameBoxes.value.filter((b) => !b.reviewState || b.reviewState === 'pending'),
+)
+const totalFrameTracks = computed(() => store.frameBoxes.value.length)
 
 const rejectReasonCode = ref('QA_GEOMETRY_OR_VLA_DEFECT')
 const reviewComment = ref('4D 轨迹平滑度与 VLA 动作区间对齐检验合格')
@@ -110,22 +115,151 @@ const intentOptions: VlaIntentTag[] = [
 
     <!-- Sub-Navigation Tabs -->
     <div class="panel-tabs">
+      <button :class="{ active: activeTab === 'triage' }" @click="activeTab = 'triage'">
+        核验({{ pendingBoxes.length }}/{{ totalFrameTracks }})
+      </button>
       <button :class="{ active: activeTab === 'residuals' }" @click="activeTab = 'residuals'">
         残差({{ store.openIssues.value.length }})
       </button>
-      <button :class="{ active: activeTab === 'tracks' }" @click="activeTab = 'tracks'">
-        4D对象({{ store.frameBoxes.value.length }})
-      </button>
       <button :class="{ active: activeTab === 'vla' }" @click="activeTab = 'vla'">
-        VLA/偏好
+        VLA
       </button>
       <button :class="{ active: activeTab === 'qa' }" @click="activeTab = 'qa'">
-        派单/仲裁
+        仲裁
       </button>
     </div>
 
+    <!-- Tab 0 (Default Wireframe Zones 5 + 6): Unified Prelabel 3-State Confirmation + Objects & Compact Attributes -->
+    <div v-if="activeTab === 'triage'" class="panel-body">
+      <div class="card-header">
+        <strong>预标注待确认</strong>
+        <span class="muted-count">待确认 {{ pendingBoxes.length }} / {{ totalFrameTracks }}</span>
+      </div>
+
+      <div class="prelabel-queue">
+        <div
+          v-for="b in store.frameBoxes.value.slice(0, 6)"
+          :key="b.trackId"
+          class="prelabel-card"
+          :class="{ selected: store.state.selectedTrackIds.includes(b.trackId) }"
+          @click="store.setSelectedTracks([b.trackId])"
+        >
+          <div class="pl-row-top">
+            <span class="pl-name">
+              {{ store.state.workspace.ontology.categories[b.category]?.displayName.split(' ')[0] ?? b.category }}
+              · {{ b.confidence.toFixed(2) }}
+              <small v-if="b.confidence < 0.78" class="low-conf-tag">低置信</small>
+            </span>
+            <span
+              class="pl-pill"
+              :class="b.reviewState === 'accepted' ? 'ok' : b.reviewState === 'modified' ? 'info' : b.reviewState === 'rejected' ? 'bad' : 'warn'"
+            >
+              {{ reviewStateLabel(b.reviewState) }}
+            </span>
+          </div>
+          <div class="pl-btn-row" @click.stop>
+            <button
+              :class="{ active: b.reviewState === 'accepted' }"
+              :disabled="store.state.userRole === 'qa_reviewer'"
+              @click="store.applyLocalOps([{ op: 'REVIEW_PRELABEL_TRACK', trackId: b.trackId, decision: 'accepted', actorId: store.state.actorId }], `接受预标注 (${b.trackId})`)"
+            >
+              接受 Tab
+            </button>
+            <button
+              :class="{ active: b.reviewState === 'modified' }"
+              :disabled="store.state.userRole === 'qa_reviewer'"
+              @click="store.setSelectedTracks([b.trackId])"
+            >
+              修改 E
+            </button>
+            <button
+              class="danger-btn"
+              :disabled="store.state.userRole === 'qa_reviewer'"
+              @click="store.openRejectPicker(b.trackId)"
+            >
+              拒绝 X
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="muted-hint">Tab 接受并跳下个 · E 精修 · X 拒绝（必选原因 1–5）</div>
+
+      <div class="card-header" style="margin-top: 6px">
+        <strong>对象与属性 ({{ totalFrameTracks }})</strong>
+        <button @click="store.triggerPrelabel()">重跑预标</button>
+      </div>
+
+      <div v-if="store.selectedPrimaryBox.value" class="selected-box-card compact">
+        <div class="card-header">
+          <strong># {{ store.selectedPrimaryBox.value.trackId }}</strong>
+          <button
+            class="danger-btn"
+            :disabled="store.state.userRole === 'qa_reviewer'"
+            @click="deleteSelectedTrack"
+          >
+            删除
+          </button>
+        </div>
+
+        <label class="field-row">
+          <span>类别 (1–9)</span>
+          <select
+            :value="store.selectedPrimaryBox.value.category"
+            :disabled="store.state.userRole === 'qa_reviewer'"
+            @change="changeSelectedCategory(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="(c, idx) in categories" :key="c.category" :value="c.category">
+              {{ idx + 1 }}. {{ c.displayName }}
+            </option>
+          </select>
+        </label>
+
+        <div class="compact-attr-grid">
+          <span class="attr-k">状态</span>
+          <span>{{ reviewStateLabel(store.selectedPrimaryBox.value.reviewState) }}</span>
+          <span class="attr-k">可见性</span>
+          <span>{{ store.selectedPrimaryBox.value.visibility }}</span>
+          <span class="attr-k">运动</span>
+          <span>{{ store.selectedPrimaryBox.value.velocityMps > 0.3 ? `${store.selectedPrimaryBox.value.velocityMps} m/s` : '静止' }}</span>
+          <span class="attr-k">朝向</span>
+          <span>{{ ((store.selectedPrimaryBox.value.yaw * 180) / Math.PI).toFixed(1) }}°</span>
+          <span class="attr-k">尺寸</span>
+          <span>{{ store.selectedPrimaryBox.value.size.map((n) => n.toFixed(1)).join('×') }}m</span>
+          <span class="attr-k">帧态</span>
+          <span>{{ store.selectedPrimaryBox.value.isKeyframe ? '关键帧' : '插值帧' }}</span>
+        </div>
+      </div>
+
+      <div class="track-list compact">
+        <div
+          v-for="b in store.frameBoxes.value"
+          :key="b.trackId"
+          class="track-item"
+          :class="{ selected: store.state.selectedTrackIds.includes(b.trackId) }"
+          @click="store.setSelectedTracks([b.trackId])"
+        >
+          <span
+            class="cat-dot"
+            :style="{
+              background: store.state.workspace.ontology.categories[b.category]?.colorHex ?? '#5ba4f5',
+            }"
+          ></span>
+          <div class="track-info">
+            <strong># {{ b.trackId }}</strong>
+            <small>{{ b.category }} · {{ (b.confidence * 100).toFixed(0) }}%</small>
+          </div>
+          <span
+            class="pl-pill"
+            :class="b.reviewState === 'accepted' ? 'ok' : b.reviewState === 'modified' ? 'info' : 'warn'"
+          >
+            {{ reviewStateLabel(b.reviewState) }}
+          </span>
+        </div>
+      </div>
+    </div>
+
     <!-- Tab 1: Residual Issues Queue -->
-    <div v-if="activeTab === 'residuals'" class="panel-body">
+    <div v-else-if="activeTab === 'residuals'" class="panel-body">
       <div v-if="store.openIssues.value.length === 0" class="empty-clean-card">
         <h4>所有门禁残差已清零</h4>
         <p>物理几何、4D 动力学、跨任务一致性与 VLA 动作符号校验全部通过。</p>
@@ -160,85 +294,6 @@ const intentOptions: VlaIntentTag[] = [
             {{ iss.suggestedOps?.length ? '一键采纳 AI 修复' : '人工确认放行' }}
           </button>
           <span v-else class="resolved-tag">已解决 ({{ iss.resolution.status }})</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Tab 2: 4D Tracks & Prelabel Accept / Modify / Reject -->
-    <div v-else-if="activeTab === 'tracks'" class="panel-body">
-      <div class="card-header">
-        <strong>预标复核与 4D 对象</strong>
-        <button @click="store.triggerPrelabel()">重跑预标注</button>
-      </div>
-
-      <div v-if="store.selectedPrimaryBox.value" class="selected-box-card">
-        <div class="card-header">
-          <strong>当前选中: {{ store.selectedPrimaryBox.value.trackId }}</strong>
-          <button class="danger-btn" @click="deleteSelectedTrack">删除轨迹</button>
-        </div>
-
-        <div class="issue-actions" style="margin-bottom: 8px">
-          <button
-            class="fix-btn"
-            @click="store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'accepted')"
-          >
-            接受 (A)
-          </button>
-          <button @click="store.autoFitSelectedBox()">修改/贴合</button>
-          <button
-            class="danger-btn"
-            @click="store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'rejected')"
-          >
-            拒绝 (X)
-          </button>
-        </div>
-
-        <label class="field-row">
-          <span>本体类别</span>
-          <select
-            :value="store.selectedPrimaryBox.value.category"
-            @change="changeSelectedCategory(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="c in categories" :key="c.category" :value="c.category">
-              {{ c.displayName }}
-            </option>
-          </select>
-        </label>
-
-        <div class="kv-grid">
-          <div>复核状态: <strong>{{ reviewStateLabel(store.selectedPrimaryBox.value.reviewState) }}</strong></div>
-          <div>位置 (m): {{ store.selectedPrimaryBox.value.center.map((n) => n.toFixed(2)).join(', ') }}</div>
-          <div>尺寸 (L×W×H): {{ store.selectedPrimaryBox.value.size.map((n) => n.toFixed(2)).join(' × ') }}</div>
-          <div>航向角 Yaw: {{ ((store.selectedPrimaryBox.value.yaw * 180) / Math.PI).toFixed(1) }}°</div>
-          <div>速度: {{ store.selectedPrimaryBox.value.velocityMps }} m/s</div>
-          <div>帧状态: {{ store.selectedPrimaryBox.value.isKeyframe ? '稀疏关键帧' : '4D插值帧' }}</div>
-          <div>可见性: {{ store.selectedPrimaryBox.value.visibility }}</div>
-        </div>
-      </div>
-
-      <div class="track-list">
-        <div
-          v-for="b in store.frameBoxes.value"
-          :key="b.trackId"
-          class="track-item"
-          :class="{ selected: store.state.selectedTrackIds.includes(b.trackId) }"
-          @click="store.setSelectedTracks([b.trackId])"
-        >
-          <span
-            class="cat-dot"
-            :style="{
-              background: store.state.workspace.ontology.categories[b.category]?.colorHex ?? '#38bdf8',
-            }"
-          ></span>
-          <div class="track-info">
-            <strong>{{ b.trackId }} [{{ reviewStateLabel(b.reviewState) }}]</strong>
-            <small>{{ b.category }} · conf {{ (b.confidence * 100).toFixed(0) }}%</small>
-          </div>
-          <div class="issue-actions" style="margin-left: auto" @click.stop>
-            <button @click="store.triagePrelabelTrack(b.trackId, 'accepted')">A</button>
-            <button class="danger-btn" @click="store.triagePrelabelTrack(b.trackId, 'rejected')">X</button>
-          </div>
-          <span v-if="store.issueTrackIds.value.has(b.trackId)" class="warn-dot" title="存在待办残差">!</span>
         </div>
       </div>
     </div>

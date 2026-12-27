@@ -1,14 +1,46 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { usePlatformStore } from '../state/usePlatformStore'
 
 const store = usePlatformStore()
+const scrubbing = ref(false)
 
 const timeline = computed(() => store.state.workspace?.clip.timeline ?? [])
 const maxTs = computed(() => {
   const list = timeline.value
   return list.length > 0 ? Math.max(1, list[list.length - 1].timestampMs) : 1
 })
+
+function scrubFromPointer(e: PointerEvent) {
+  const el = e.currentTarget as HTMLElement | null
+  if (!el || timeline.value.length <= 1) return
+  const rect = el.getBoundingClientRect()
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)))
+  const targetIdx = Math.round(ratio * (timeline.value.length - 1))
+  if (targetIdx !== store.state.frameIdx) {
+    void store.setFrame(targetIdx)
+  }
+}
+
+function onScrubDown(e: PointerEvent) {
+  scrubbing.value = true
+  ;(e.currentTarget as HTMLElement | null)?.setPointerCapture(e.pointerId)
+  scrubFromPointer(e)
+}
+
+function onScrubMove(e: PointerEvent) {
+  if (!scrubbing.value) return
+  scrubFromPointer(e)
+}
+
+function onScrubUp(e: PointerEvent) {
+  scrubbing.value = false
+  try {
+    ;(e.currentTarget as HTMLElement | null)?.releasePointerCapture(e.pointerId)
+  } catch {
+    // ignore
+  }
+}
 
 const tracks = computed(() =>
   Object.values(store.state.workspace?.snapshot.world.dynamicTracks ?? {}),
@@ -49,25 +81,32 @@ function selectTrackAndJump(trackId: string, timestampMs?: number) {
     <div class="timeline-toolbar">
       <div class="tl-controls">
         <button class="play-btn" @click="store.togglePlayback()">
-          {{ store.state.playing ? '暂停' : '播放 4D' }}
+          {{ store.state.playing ? '暂停' : '播放' }}
         </button>
-        <button @click="store.setFrame(store.state.frameIdx - 1)">上一帧</button>
+        <button title="上一帧 (A)" @click="store.setFrame(store.state.frameIdx - 1)">◀ A</button>
         <span class="frame-indicator">
-          帧 {{ store.state.frameIdx + 1 }} / {{ timeline.length }}
-          <em>({{ store.state.workspace.frameRef.timestampMs }} ms)</em>
+          帧 <strong>{{ store.state.frameIdx + 1 }}</strong> / {{ timeline.length }}
+          <em>({{ (store.state.workspace.frameRef.timestampMs / 1000).toFixed(2) }}s)</em>
         </span>
-        <button @click="store.setFrame(store.state.frameIdx + 1)">下一帧</button>
+        <button title="下一帧 (D)" @click="store.setFrame(store.state.frameIdx + 1)">D ▶</button>
+        <span class="tl-hint">A / D 切帧 · 空格播放 · 拖拽时间轴刷帧（支持 417+ 帧）</span>
       </div>
 
-      <div class="tl-frame-pills">
-        <button
-          v-for="f in timeline"
-          :key="f.frameIdx"
-          :class="{ active: f.frameIdx === store.state.frameIdx }"
-          @click="store.setFrame(f.frameIdx)"
-        >
-          F{{ f.frameIdx }} · {{ (f.timestampMs / 1000).toFixed(1) }}s
-        </button>
+      <div
+        class="tl-scrubber-bar"
+        title="点击或拖拽快速刷帧"
+        @pointerdown="onScrubDown"
+        @pointermove="onScrubMove"
+        @pointerup="onScrubUp"
+      >
+        <div
+          class="tl-scrubber-fill"
+          :style="{ width: pct(store.state.workspace.frameRef.timestampMs) }"
+        ></div>
+        <div
+          class="tl-scrubber-thumb"
+          :style="{ left: pct(store.state.workspace.frameRef.timestampMs) }"
+        ></div>
       </div>
     </div>
 
