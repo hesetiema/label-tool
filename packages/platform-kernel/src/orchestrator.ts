@@ -192,6 +192,7 @@ export class PlatformOrchestrator {
       healthInput: Omit<ClipManifest['healthGate'], 'status' | 'reasons'>
     },
     nowMs = Date.now(),
+    options: { deferCuration?: boolean } = {},
   ): ClipManifest {
     const healthGate = evaluateSensorHealthGate(rawClip.healthInput)
     const { healthInput: _unused, ...rest } = rawClip
@@ -221,8 +222,26 @@ export class PlatformOrchestrator {
       summary: `Clip 接入健康门禁: ${manifest.healthGate.status} (${manifest.healthGate.reasons[0] ?? ''})`,
     })
 
-    this.runCurationFunnel({}, nowMs)
+    if (!options.deferCuration) {
+      this.runCurationFunnel({}, nowMs)
+    }
     return this.state.clips[manifest.clipId]
+  }
+
+  /** Batch O(N) ingestion: runs L1 health gate per clip and L1.5 LSH curation funnel once at the end. */
+  ingestClipsBatch(
+    rawClips: Array<
+      Omit<ClipManifest, 'healthGate'> & {
+        healthInput: Omit<ClipManifest['healthGate'], 'status' | 'reasons'>
+      }
+    >,
+    nowMs = Date.now(),
+  ): ClipManifest[] {
+    for (const raw of rawClips) {
+      this.ingestClip(raw, nowMs, { deferCuration: true })
+    }
+    this.runCurationFunnel({}, nowMs)
+    return rawClips.map((r) => this.state.clips[r.clipId])
   }
 
   runCurationFunnel(

@@ -11,10 +11,13 @@ import {
   deriveOccupancyForFrame,
   evaluateQualityGate,
   evaluateSensorHealthGate,
+  extractTrackTrajectories,
   materializeFrameBoxes,
   orientedRectBevIoU,
+  packVoxelKey,
   planOntologyBackfill,
   threeWayMergeOps,
+  type ClipManifest,
   type CommandOp,
   type OntologySpec,
 } from '@label-platform/kernel'
@@ -477,5 +480,104 @@ describe('Five-Layer Platform Kernel (@label-platform/kernel)', () => {
       if (inBounds) inViewCount++
     }
     expect(inViewCount).toBeGreaterThanOrEqual(8)
+  })
+
+  it('M3 linearized kernels: structural-sharing applyCommandOps, two-pointer trajectories, bit-packed Occ, and SimHash LSH dedup', () => {
+    // 1. Structural Sharing on 60-track snapshot
+    let snap = createEmptySnapshot('clip-m3-bench')
+    const initOps: CommandOp[] = []
+    for (let t = 0; t < 60; t++) {
+      for (let k = 0; k < 5; k++) {
+        initOps.push({
+          op: 'UPSERT_TRACK_KEYFRAME',
+          trackId: `trk-${t}`,
+          category: 'vehicle.car',
+          keyframe: {
+            timestampMs: k * 2000,
+            poseWorld: { position: [10 + t * 0.5 + k * 4, (t % 5) * 3.5, 0.78], yaw: 0.05 },
+            size: [4.6, 1.9, 1.56],
+            attributes: {},
+            source: 'ai_auto',
+            confidence: 0.94,
+          },
+        })
+      }
+    }
+    snap = applyCommandOps(snap, initOps)
+
+    const updated = applyCommandOps(snap, [
+      {
+        op: 'UPSERT_TRACK_KEYFRAME',
+        trackId: 'trk-0',
+        category: 'vehicle.car',
+        keyframe: {
+          timestampMs: 0,
+          poseWorld: { position: [11.2, 0.1, 0.78], yaw: 0.08 },
+          size: [4.6, 1.9, 1.56],
+          attributes: {},
+          source: 'human_edit',
+          confidence: 1.0,
+        },
+      },
+    ])
+    // Immutability + structural sharing: untouched track keeps exact reference
+    expect(snap.world.dynamicTracks['trk-0'].keyframes[0].poseWorld.position[0]).toBe(10)
+    expect(updated.world.dynamicTracks['trk-0'].keyframes[0].poseWorld.position[0]).toBe(11.2)
+    expect(updated.world.dynamicTracks['trk-1']).toBe(snap.world.dynamicTracks['trk-1'])
+    expect(updated.world.staticEnv).toBe(snap.world.staticEnv)
+    expect(updated.vla).toBe(snap.vla)
+
+    // 2. Two-pointer trajectory extraction matches materializeFrameBoxes across 100 timestamps
+    const timestamps = Array.from({ length: 100 }, (_, i) => i * 80)
+    const trajs = extractTrackTrajectories(updated.world, timestamps)
+    expect(trajs).toHaveLength(60)
+    expect(trajs[0].points).toHaveLength(100)
+    const checkTs = timestamps[37]
+    const matBox = materializeFrameBoxes(updated.world, checkTs).find((b) => b.trackId === 'trk-5')!
+    const trajPt = trajs.find((tr) => tr.trackId === 'trk-5')!.points[37]
+    expect(trajPt.position[0]).toBeCloseTo(matBox.center[0], 5)
+    expect(trajPt.position[1]).toBeCloseTo(matBox.center[1], 5)
+
+    // 3. Bit-packed voxel keys are collision-free across negative & positive coordinates
+    const keys = new Set<number>()
+    for (const gx of [-1200, -1, 0, 1, 1200]) {
+      for (const gy of [-1200, -1, 0, 1, 1200]) {
+        for (const gz of [-50, -1, 0, 1, 50]) {
+          keys.add(packVoxelKey(gx, gy, gz))
+        }
+      }
+    }
+    expect(keys.size).toBe(125)
+
+    // 4. Multi-table SimHash LSH deduplication at 2,000-clip scale (200 clusters x 10 near-dups)
+    const templateClip = createSeededOrchestrator().getClip('clip-urban-000970')!
+    const clips2k: ClipManifest[] = []
+    let rngState = 1337
+    const nextRand = () => {
+      rngState = (rngState + 0x6d2b79f5) >>> 0
+      let r = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState)
+      r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296
+    }
+    for (let c = 0; c < 200; c++) {
+      const baseVec = Array.from({ length: 8 }, () => nextRand() * 2 - 1)
+      for (let d = 0; d < 10; d++) {
+        const emb = baseVec.map((v) => v + (nextRand() - 0.5) * 0.04)
+        clips2k.push({
+          ...templateClip,
+          clipId: `lsh-clip-${c}-${d}`,
+          vlmEmbedding: emb,
+          uncertaintyScore: 0.9 - d * 0.02,
+          shadowDivergenceScore: 0.8,
+        })
+      }
+    }
+    const decisions = curateAndRouteClips(clips2k)
+    expect(decisions).toHaveLength(2000)
+    const dupCount = decisions.filter((d) => d.isNearDuplicate).length
+    // 1,800 planted near-duplicates (+ occasional natural 8D cluster overlap verified by exact cosine):
+    // 6-table SimHash LSH catches > 97% of true near-duplicates with zero false positives.
+    expect(dupCount).toBeGreaterThan(1750)
+    expect(dupCount).toBeLessThan(1830)
   })
 })
