@@ -2,16 +2,24 @@ import { computed, reactive } from 'vue'
 import {
   deriveOccupancyForFrame,
   deriveSceneFlowForFrame,
+  exportClipToOpenLabel,
   extractTrackTrajectories,
   materializeFrameBoxes,
+  planTrackPropagationOps,
   type AnnotationCommit,
   type CommandOp,
   type EvalFailureSlice,
   type InstructionSegment,
   type MaterializedBox4D,
+  type OpenLabelDocument,
   type ResidualIssue,
+  type Vec3,
 } from '@label-platform/kernel'
-import { autoFitBoxToPoints, type PointCloudData } from '@label-platform/pointcloud-io'
+import {
+  autoFitBoxToPoints,
+  clusterAndFitBoxAtPoint,
+  type PointCloudData,
+} from '@label-platform/pointcloud-io'
 import {
   PlatformApiClient,
   type BootstrapPayload,
@@ -369,6 +377,87 @@ export function usePlatformStore() {
     state.selectedTrackIds = [trackId]
   }
 
+  async function clusterCreateBoxAt(seedPoint?: Vec3): Promise<void> {
+    const ws = state.workspace
+    const cloud = state.pointCloud
+    if (!ws || !cloud) {
+      notify('当前帧尚未加载点云', 'info')
+      return
+    }
+    const ego = ws.frameRef.egoPoseWorld.position
+    const targetSeed: Vec3 = seedPoint ?? [ego[0] + 12, ego[1], ego[2] + 0.8]
+    const fitted = clusterAndFitBoxAtPoint(cloud, targetSeed, {
+      groundPlane: ws.snapshot.world.staticEnv.groundPlane,
+    })
+    if (!fitted) {
+      notify('点击区域附近未检测到足够非地面聚类点（需 ≥ 5 点）', 'info')
+      return
+    }
+    const trackId = `trk-cluster-${Date.now().toString(36).slice(-4)}`
+    await commitOps(
+      [
+        {
+          op: 'UPSERT_TRACK_KEYFRAME',
+          trackId,
+          category: fitted.box.category,
+          keyframe: {
+            timestampMs: ws.frameRef.timestampMs,
+            poseWorld: { position: fitted.box.center, yaw: fitted.box.yaw },
+            size: fitted.box.size,
+            attributes: {},
+            source: 'human_edit',
+            confidence: 0.95,
+            observedPoints: fitted.clusterPointCount,
+          },
+        },
+      ],
+      {
+        message: `1-Click 点云聚类生框 ${trackId} (${fitted.clusterPointCount} pts, ${fitted.elapsedMs}ms)`,
+      },
+    )
+    state.selectedTrackIds = [trackId]
+  }
+
+  async function propagateSelectedTrackForward(): Promise<void> {
+    const ws = state.workspace
+    const box = selectedPrimaryBox.value
+    if (!ws || !box) {
+      notify('请先选中一条 4D 目标轨迹再执行跨帧传播', 'info')
+      return
+    }
+    const plan = planTrackPropagationOps(ws.clip, ws.snapshot, {
+      trackId: box.trackId,
+      sourceTimestampMs: ws.frameRef.timestampMs,
+    })
+    if (plan.ops.length === 0) {
+      notify('当前已是该 Clip 最后一帧，无需向后传播', 'info')
+      return
+    }
+    await commitOps(plan.ops, {
+      message: `4D 跨帧预测传播 (${box.trackId} → 后续 ${plan.propagatedFrames} 帧)`,
+    })
+  }
+
+  function exportActiveClipOpenLabel(): OpenLabelDocument | null {
+    const ws = state.workspace
+    if (!ws) return null
+    const doc = exportClipToOpenLabel(ws.clip, ws.snapshot, ws.commit)
+    if (typeof window !== 'undefined' && typeof Blob !== 'undefined') {
+      const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${ws.clip.clipId}.openlabel.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      notify(
+        `已导出 ASAM OpenLABEL 1.0 (${Object.keys(doc.openlabel.objects).length} 目标 / ${Object.keys(doc.openlabel.frames).length} 帧)`,
+        'success',
+      )
+    }
+    return doc
+  }
+
   async function saveVlaSegment(segment: InstructionSegment): Promise<void> {
     await commitOps(
       [
@@ -536,6 +625,9 @@ export function usePlatformStore() {
     applyIssueSuggestedFix,
     autoFitSelectedBox,
     addNewTrackInFrontOfEgo,
+    clusterCreateBoxAt,
+    propagateSelectedTrackForward,
+    exportActiveClipOpenLabel,
     saveVlaSegment,
     triagePrelabelTrack,
     triggerPrelabel,

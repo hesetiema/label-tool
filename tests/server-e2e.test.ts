@@ -137,6 +137,13 @@ describe('Node 24 SQLite + SHA-256 CAS Server E2E (@label-platform/server)', () 
     const rePreData = await rePreRes.json()
     expect(rePreData.commit.provenance.actorId).toBe('teacher-4d-occ-v3.5')
 
+    // 6c. M4 ASAM OpenLABEL 1.0 Export endpoint
+    const olRes = await fetch(`${base}/api/clips/clip-sustech-000970/export/openlabel`)
+    expect(olRes.status).toBe(200)
+    const olData = await olRes.json()
+    expect(olData.openlabel.metadata.schema_version).toBe('1.0.0')
+    expect(Object.keys(olData.openlabel.objects)).toHaveLength(24)
+
     // 7. Close server & reopen from disk SQLite + CAS to prove durability!
     await handle.close()
     handle = createPlatformServer({ dbPath, casDir })

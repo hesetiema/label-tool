@@ -60,6 +60,7 @@ let measurePlugin: MeasurePlugin | null = null
 let annotationPlugin: AnnotationPlugin | null = null
 let mountedClipId = ''
 let editorReady = false
+let focusedIssueIndex = -1
 
 const activeCameraUri = computed(() => store.state.workspace?.frameRef.cameraUri ?? '')
 
@@ -336,13 +337,33 @@ async function syncAllSceneLayers() {
 function handleKeyDown(e: KeyboardEvent) {
   const tag = (e.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-  if (e.key === 'g' || e.key === 'G') applyGizmoMode('translate')
+  if (e.key === 'Tab') {
+    const open = store.openIssues.value
+    if (open.length > 0) {
+      e.preventDefault()
+      focusedIssueIndex = (focusedIssueIndex + 1) % open.length
+      jumpToIssuePin(open[focusedIssueIndex].issueId)
+    }
+  } else if (e.key === 'Enter') {
+    const open = store.openIssues.value
+    if (open.length > 0) {
+      const target = open[Math.max(0, focusedIssueIndex % open.length)]
+      if (target) {
+        e.preventDefault()
+        void store.applyIssueSuggestedFix(target)
+      }
+    }
+  } else if (e.key === 'g' || e.key === 'G') applyGizmoMode('translate')
   else if (e.key === 'r' || e.key === 'R') applyGizmoMode('rotate')
   else if (e.key === 's' || e.key === 'S') applyGizmoMode('scale')
   else if ((e.key === 'a' || e.key === 'A') && store.selectedPrimaryBox.value) {
     void store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'accepted')
   } else if ((e.key === 'x' || e.key === 'X') && store.selectedPrimaryBox.value) {
     void store.triagePrelabelTrack(store.selectedPrimaryBox.value.trackId, 'rejected')
+  } else if ((e.key === 'p' || e.key === 'P') && store.selectedPrimaryBox.value) {
+    void store.propagateSelectedTrackForward()
+  } else if ((e.key === 'c' || e.key === 'C') && e.shiftKey) {
+    void store.clusterCreateBoxAt()
   } else if (e.key === 'f' && e.shiftKey) void store.autoFitSelectedBox()
   else if (e.key === ' ') {
     e.preventDefault()
@@ -554,6 +575,15 @@ onBeforeUnmount(() => {
         <span class="hud-label">SDK 插件 &amp; AI</span>
         <button @click="store.autoFitSelectedBox()" title="PCA 点云主方向贴合 (Shift+F)">
           PCA 拟合
+        </button>
+        <button @click="store.clusterCreateBoxAt()" title="1-Click 点云聚类生框 (Shift+C)">
+          聚类生框
+        </button>
+        <button @click="store.propagateSelectedTrackForward()" title="4D 跨帧预测传播 (P)">
+          4D传播 P
+        </button>
+        <button @click="store.exportActiveClipOpenLabel()" title="导出 ASAM OpenLABEL 1.0 JSON">
+          OpenLABEL
         </button>
         <button class="accent-btn" @click="runAiCopilotSnap" title="调用 SceneToolExecutor 原子事务批量贴地对齐">
           Copilot 贴地事务

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -8,6 +8,7 @@ import {
 } from '@scenio/scene-editor'
 import {
   DEFAULT_ONTOLOGY_V2_1,
+  REAL_000970_GROUND_PLANE,
   REAL_000970_OBJECTS,
   createSeededOrchestrator,
   materializeFrameBoxes,
@@ -15,8 +16,10 @@ import {
 import {
   autoFitBoxToPoints,
   buildSpatialGrid2D,
+  clusterAndFitBoxAtPoint,
   colorizePointCloud,
   countPointsInBox,
+  inspectMcapBuffer,
   parsePcdBuffer,
   projectBoxToCamera,
   synthesizeDrivingPointCloud,
@@ -224,5 +227,98 @@ describe('PointCloud IO & @scenio/scene-editor Headless Bridge', () => {
     // Cache hit returns identical reference
     expect(synth2).toBe(synth1)
     workerClient.dispose()
+  })
+
+  it('M4 1-Click cluster-to-box on real 000970.pcd and MCAP0 binary container inspection', () => {
+    // 1. 1-Click Clustering on real 66,899-point 000970.pcd at Car id '1'
+    const pcdPath = resolve(process.cwd(), 'public/data/000970.pcd')
+    const raw = readFileSync(pcdPath)
+    const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
+    const cloud = parsePcdBuffer(ab)
+    cloud.spatialGrid = buildSpatialGrid2D(cloud, 1.0)
+
+    const gtCar = REAL_000970_OBJECTS.find((o) => o.objId === '1')!
+    const cluster = clusterAndFitBoxAtPoint(cloud, [...gtCar.position], {
+      groundPlane: REAL_000970_GROUND_PLANE,
+    })
+    expect(cluster).not.toBeNull()
+    expect(cluster!.clusterPointCount).toBeGreaterThan(40)
+    expect(cluster!.box.category).toBe('vehicle.car')
+    const distErr = Math.hypot(
+      cluster!.box.center[0] - gtCar.position[0],
+      cluster!.box.center[1] - gtCar.position[1],
+    )
+    expect(distErr).toBeLessThan(1.5)
+
+    // 2. Complete MCAP0 binary with Footer -> Summary O(1) inspection
+    const magic = Uint8Array.from([0x89, 0x4d, 0x43, 0x41, 0x50, 0x30, 0x0d, 0x0a])
+    const enc = new TextEncoder()
+    const strBytes = (s: string) => {
+      const b = enc.encode(s)
+      const out = new Uint8Array(4 + b.length)
+      new DataView(out.buffer).setUint32(0, b.length, true)
+      out.set(b, 4)
+      return out
+    }
+    const makeRec = (opcode: number, payload: Uint8Array) => {
+      const out = new Uint8Array(9 + payload.length)
+      out[0] = opcode
+      new DataView(out.buffer).setBigUint64(1, BigInt(payload.length), true)
+      out.set(payload, 9)
+      return out
+    }
+    const hdrPayload = new Uint8Array([...strBytes('ros2'), ...strBytes('label-platform-m4')])
+    const hdrRec = makeRec(0x01, hdrPayload)
+    const schemaPayload = new Uint8Array([
+      1, 0,
+      ...strBytes('sensor_msgs/msg/PointCloud2'),
+      ...strBytes('ros2msg'),
+      0, 0, 0, 0,
+    ])
+    const schemaRec = makeRec(0x03, schemaPayload)
+    const chanPayload = new Uint8Array([
+      1, 0,
+      1, 0,
+      ...strBytes('/points'),
+      ...strBytes('cdr'),
+    ])
+    const chanRec = makeRec(0x04, chanPayload)
+    const summaryStart = magic.length + hdrRec.length
+    const footerPayload = new Uint8Array(20)
+    const fv = new DataView(footerPayload.buffer)
+    fv.setBigUint64(0, BigInt(summaryStart), true)
+    fv.setBigUint64(8, 0n, true)
+    fv.setUint32(16, 0, true)
+    const footerRec = makeRec(0x02, footerPayload)
+
+    const mcapBytes = new Uint8Array(
+      magic.length + hdrRec.length + schemaRec.length + chanRec.length + footerRec.length + magic.length,
+    )
+    let off = 0
+    for (const part of [magic, hdrRec, schemaRec, chanRec, footerRec, magic]) {
+      mcapBytes.set(part, off)
+      off += part.length
+    }
+    const summary = inspectMcapBuffer(mcapBytes.buffer)
+    expect(summary.validMagic).toBe(true)
+    expect(summary.hasFooter).toBe(true)
+    expect(summary.profile).toBe('ros2')
+    expect(summary.library).toBe('label-platform-m4')
+    expect(summary.schemas[0]?.name).toBe('sensor_msgs/msg/PointCloud2')
+    expect(summary.channels[0]?.topic).toBe('/points')
+
+    // 3. Also verify real downloaded ROS 2 MCAP prefix if present on disk
+    const realMcapPath = resolve(
+      process.cwd(),
+      'datasets/real-clips/mcap/lidar_obstacle_detector_demo.mcap',
+    )
+    if (existsSync(realMcapPath)) {
+      const mcapBuf = readFileSync(realMcapPath)
+      const mcapAb = mcapBuf.buffer.slice(mcapBuf.byteOffset, mcapBuf.byteOffset + mcapBuf.byteLength)
+      const realInfo = inspectMcapBuffer(mcapAb)
+      expect(realInfo.validMagic).toBe(true)
+      expect(realInfo.profile).toBe('ros2')
+      expect(realInfo.chunkCount).toBeGreaterThanOrEqual(1)
+    }
   })
 })

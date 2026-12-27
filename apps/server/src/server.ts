@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import {
   PlatformOrchestrator,
   createSeededOrchestrator,
+  exportClipToOpenLabel,
   type CommandOp,
   type EvalFailureSlice,
 } from '@label-platform/kernel'
@@ -122,6 +123,17 @@ export function createPlatformServer(
         const frameIdx = Number(url.searchParams.get('frameIdx') ?? '0')
         const bundle = orchestrator.getClipWorkspaceBundle(clipId, branch, frameIdx)
         sendJson(res, 200, bundle)
+        return
+      }
+
+      // GET /api/clips/:clipId/export/openlabel
+      const openlabelMatch = pathname.match(/^\/api\/clips\/([^/]+)\/export\/openlabel$/)
+      if (method === 'GET' && openlabelMatch) {
+        const clipId = decodeURIComponent(openlabelMatch[1])
+        const branch = url.searchParams.get('branch') ?? undefined
+        const bundle = orchestrator.getClipWorkspaceBundle(clipId, branch, 0)
+        const doc = exportClipToOpenLabel(bundle.clip, bundle.snapshot, bundle.commit)
+        sendJson(res, 200, doc)
         return
       }
 

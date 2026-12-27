@@ -1,21 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AV2_DEFAULT_9_CAMERAS,
   DEFAULT_ONTOLOGY_V2_1,
   REAL_000970_IMAGE_HEIGHT,
   REAL_000970_IMAGE_WIDTH,
   applyCommandOps,
   buildAntiLeakageDatasetRelease,
+  buildAv2ClipManifestAndSnapshot,
   createEmptySnapshot,
   createSeededOrchestrator,
   curateAndRouteClips,
   deriveOccupancyForFrame,
   evaluateQualityGate,
   evaluateSensorHealthGate,
+  exportClipToOpenLabel,
   extractTrackTrajectories,
   materializeFrameBoxes,
   orientedRectBevIoU,
   packVoxelKey,
   planOntologyBackfill,
+  planTrackPropagationOps,
   threeWayMergeOps,
   type ClipManifest,
   type CommandOp,
@@ -579,5 +583,73 @@ describe('Five-Layer Platform Kernel (@label-platform/kernel)', () => {
     // 6-table SimHash LSH catches > 97% of true near-duplicates with zero false positives.
     expect(dupCount).toBeGreaterThan(1750)
     expect(dupCount).toBeLessThan(1830)
+  })
+
+  it('M4 4D propagation, ASAM OpenLABEL 1.0 export, and Argoverse 2 9-camera adapter work end-to-end', () => {
+    const orch = createSeededOrchestrator()
+
+    // 1. 4D Track Propagation forward from frame 0 -> frames 1..5
+    const urbanWs = orch.getClipWorkspaceBundle('clip-urban-000970')
+    const plan = planTrackPropagationOps(urbanWs.clip, urbanWs.snapshot, {
+      trackId: 'trk-lead-car',
+      sourceTimestampMs: 0,
+    })
+    expect(plan.propagatedFrames).toBe(5)
+    expect(plan.ops).toHaveLength(5)
+    const propagatedSnap = applyCommandOps(urbanWs.snapshot, plan.ops)
+    expect(propagatedSnap.world.dynamicTracks['trk-lead-car'].keyframes.length).toBeGreaterThanOrEqual(6)
+
+    // 2. ASAM OpenLABEL 1.0 Export on real 000970 & urban VLA clip
+    const realWs = orch.getClipWorkspaceBundle('clip-sustech-000970')
+    const realOl = exportClipToOpenLabel(realWs.clip, realWs.snapshot, realWs.commit)
+    expect(realOl.openlabel.metadata.schema_version).toBe('1.0.0')
+    expect(Object.keys(realOl.openlabel.objects)).toHaveLength(24)
+    expect(
+      realOl.openlabel.streams.cam_front.stream_properties?.intrinsics_pinhole?.width_px,
+    ).toBe(2048)
+    const firstCuboid = Object.values(realOl.openlabel.frames['0'].objects)[0].object_data.cuboid[0].val
+    const qNorm = Math.hypot(firstCuboid[3], firstCuboid[4], firstCuboid[5], firstCuboid[6])
+    expect(qNorm).toBeCloseTo(1.0, 4)
+
+    const urbanOl = exportClipToOpenLabel(urbanWs.clip, urbanWs.snapshot, urbanWs.commit)
+    expect(urbanOl.openlabel.actions?.['vla-seg-nudge-01']).toBeDefined()
+
+    // 3. Argoverse 2 9-camera + 5-frame LiDAR Clip adapter
+    const t0Ns = 315969904359876000
+    const av2 = buildAv2ClipManifestAndSnapshot({
+      logId: '02678d04-cc9f-3148-9f95-1ba66347dff9',
+      cityName: 'PIT',
+      lidarTimestampsNs: [0, 1, 2, 3, 4].map((i) => t0Ns + i * 100_000_000),
+      lidarUris: [0, 1, 2, 3, 4].map((i) => `/av2/lidar_${i}.feather`),
+      cameras: AV2_DEFAULT_9_CAMERAS.map((c) => ({
+        cameraName: c.cameraName,
+        widthPx: c.widthPx,
+        heightPx: c.heightPx,
+        intrinsic: [1200, 0, c.widthPx / 2, 0, 1200, c.heightPx / 2, 0, 0, 1],
+        extrinsic: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        firstFrameUri: `/av2/${c.cameraName}/0.jpg`,
+      })),
+      annotations: [
+        {
+          trackUuid: 'av2-car-0001',
+          category: 'REGULAR_VEHICLE',
+          timestampNs: t0Ns,
+          center: [18.2, -1.5, 0.8],
+          size: [4.5, 1.9, 1.55],
+          yaw: 0.02,
+          numInteriorPts: 210,
+        },
+      ],
+    })
+    orch.ingestClip(av2.rawClip)
+    const av2Pre = orch.runPrelabelAndGate({
+      clipId: av2.rawClip.clipId,
+      initialSnapshot: av2.snapshot,
+    })
+    expect(av2.rawClip.sensors.ring_front_center.imageWidth).toBe(1550)
+    expect(av2.rawClip.sensors.ring_front_center.imageHeight).toBe(2048)
+    expect(av2.rawClip.sensors.ring_front_left.imageWidth).toBe(2048)
+    expect(av2.rawClip.sensors.ring_front_left.imageHeight).toBe(1550)
+    expect(av2Pre.gateReport.metrics.totalTracks).toBe(1)
   })
 })
