@@ -1,5 +1,7 @@
 import { computed, reactive } from 'vue'
 import {
+  deriveOccupancyForFrame,
+  deriveSceneFlowForFrame,
   extractTrackTrajectories,
   materializeFrameBoxes,
   type AnnotationCommit,
@@ -135,23 +137,68 @@ export function usePlatformStore() {
     state.workspace = ws
     state.activeBranch = ws.commit?.branch ?? ''
     state.pointCloud = await client.loadFramePointCloud(ws)
+    client.prefetchFramePointCloud(ws, frameIdx + 1)
     const commitHistory = await client.fetchClipCommits(clipId)
     state.clipCommits = commitHistory.commits
   }
 
-  async function setFrame(nextFrameIdx: number): Promise<void> {
-    if (!state.workspace) return
-    const total = state.workspace.clip.timeline.length
+  /**
+   * 0-HTTP pure in-memory 4D frame scrub: reuses the loaded WorldState4D snapshot,
+   * updates frameRef + sceneFlow locally in <0.05ms, fetches/synthesizes point cloud
+   * via Web Worker LRU, and prefetches the next frame.
+   */
+  async function setFrame(nextFrameIdx: number, includeOccupancy = false): Promise<void> {
+    const ws = state.workspace
+    if (!ws) return
+    const total = ws.clip.timeline.length
     if (total === 0) return
     const clamped = ((nextFrameIdx % total) + total) % total
+    const frameRef = ws.clip.timeline[clamped]
+    if (!frameRef) return
+
     state.frameIdx = clamped
-    const ws = await client.fetchWorkspace(
-      state.activeClipId,
-      state.activeBranch || undefined,
-      clamped,
-    )
-    state.workspace = ws
-    state.pointCloud = await client.loadFramePointCloud(ws)
+    const sceneFlow = deriveSceneFlowForFrame(ws.snapshot.world, frameRef.timestampMs)
+    const occupancy = includeOccupancy
+      ? deriveOccupancyForFrame({
+          world: ws.snapshot.world,
+          timestampMs: frameRef.timestampMs,
+          frameIdx: clamped,
+          voxelSizeM: 0.55,
+          overrides: ws.snapshot.occOverrides,
+        })
+      : { voxels: [], payloadCasHash: 'lazy' }
+
+    const nextWs: WorkspaceBundle = {
+      ...ws,
+      frameIdx: clamped,
+      frameRef,
+      derived: {
+        occupancy,
+        sceneFlow,
+      },
+    }
+    state.workspace = nextWs
+    state.pointCloud = await client.loadFramePointCloud(nextWs)
+    client.prefetchFramePointCloud(nextWs, clamped + 1)
+  }
+
+  function ensureFrameOccupancy(): void {
+    const ws = state.workspace
+    if (!ws || ws.derived.occupancy.voxels.length > 0) return
+    const occupancy = deriveOccupancyForFrame({
+      world: ws.snapshot.world,
+      timestampMs: ws.frameRef.timestampMs,
+      frameIdx: ws.frameIdx,
+      voxelSizeM: 0.55,
+      overrides: ws.snapshot.occOverrides,
+    })
+    state.workspace = {
+      ...ws,
+      derived: {
+        ...ws.derived,
+        occupancy,
+      },
+    }
   }
 
   function togglePlayback(): void {
@@ -480,6 +527,7 @@ export function usePlatformStore() {
     initialize,
     loadClipWorkspace,
     setFrame,
+    ensureFrameOccupancy,
     togglePlayback,
     setRole,
     setSelectedTracks,

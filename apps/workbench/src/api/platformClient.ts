@@ -23,12 +23,8 @@ import {
   type WorkTask,
   type AnnotationSnapshot,
 } from '@label-platform/kernel'
-import {
-  parsePcdBuffer,
-  synthesizeDrivingPointCloud,
-  type OrientedBox3D,
-  type PointCloudData,
-} from '@label-platform/pointcloud-io'
+import type { OrientedBox3D, PointCloudData } from '@label-platform/pointcloud-io'
+import { sharedPointCloudWorker } from '../workers/pointCloudWorkerClient'
 
 export interface BootstrapPayload {
   metrics: PlatformOverviewMetrics
@@ -70,7 +66,6 @@ export interface WorkspaceBundle {
 export class PlatformApiClient {
   backendMode: 'remote_sqlite_cas' | 'local_isomorphic' = 'local_isomorphic'
   private localOrch: PlatformOrchestrator = createSeededOrchestrator()
-  private pcdCache = new Map<string, PointCloudData>()
 
   async init(): Promise<BootstrapPayload> {
     try {
@@ -282,23 +277,16 @@ export class PlatformApiClient {
   }
 
   /**
-   * Load real `.pcd` frame when `frameRef.lidarUri` points to `/data/*.pcd`,
-   * otherwise deterministically synthesize a Z-up LiDAR scan matching the 4D WorldState.
+   * Load real `.pcd` / `.bin` frame off the main thread via Web Worker (zero-copy Transferable
+   * ArrayBuffer + 2D CSR spatial grid), or synthesize a deterministic Z-up LiDAR scan off-thread.
    */
   async loadFramePointCloud(bundle: WorkspaceBundle): Promise<PointCloudData> {
     const uri = bundle.frameRef.lidarUri
-    if (uri && uri.endsWith('.pcd')) {
-      const cached = this.pcdCache.get(uri)
-      if (cached) return cached
+    if (uri && (uri.endsWith('.pcd') || uri.endsWith('.bin'))) {
       try {
-        const res = await fetch(uri)
-        if (res.ok) {
-          const buf = await res.arrayBuffer()
-          const parsed = parsePcdBuffer(buf)
-          if (parsed.count > 100) {
-            this.pcdCache.set(uri, parsed)
-            return parsed
-          }
+        const parsed = await sharedPointCloudWorker.fetchAndParse(uri)
+        if (parsed.count > 100) {
+          return parsed
         }
       } catch {
         // Fall through to deterministic procedural LiDAR synthesis
@@ -319,10 +307,29 @@ export class PlatformApiClient {
       hash ^= seedKey.charCodeAt(i)
       hash = Math.imul(hash, 16777619)
     }
-    return synthesizeDrivingPointCloud({
+    const cacheKey = `synth:${bundle.clip.clipId}:${bundle.activeCommitHash}:${bundle.frameIdx}`
+    return sharedPointCloudWorker.synthesize({
+      cacheKey,
       seed: hash >>> 0,
       egoOffset: bundle.frameRef.egoPoseWorld.position,
       boxes: oriented,
+    })
+  }
+
+  /** Warm adjacent frame in Worker LRU cache without blocking the current frame. */
+  prefetchFramePointCloud(bundle: WorkspaceBundle, targetFrameIdx: number): void {
+    const total = bundle.clip.timeline.length
+    if (total <= 1) return
+    const clamped = ((targetFrameIdx % total) + total) % total
+    const frameRef = bundle.clip.timeline[clamped]
+    if (!frameRef) return
+    const nextBundle: WorkspaceBundle = {
+      ...bundle,
+      frameIdx: clamped,
+      frameRef,
+    }
+    void this.loadFramePointCloud(nextBundle).catch(() => {
+      // Best-effort prefetch
     })
   }
 

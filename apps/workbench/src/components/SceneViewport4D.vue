@@ -417,20 +417,68 @@ onMounted(async () => {
   await syncAllSceneLayers()
 })
 
+function getOrientedBoxes() {
+  return store.frameBoxes.value.map((b) => ({
+    id: b.trackId,
+    category: b.category,
+    center: b.center,
+    size: b.size,
+    yaw: b.yaw,
+  }))
+}
+
+watch(
+  () => store.state.workspace,
+  () => {
+    void syncAllSceneLayers()
+  },
+)
+
+watch(
+  () => store.state.pointCloud,
+  (cloud) => {
+    overlayMgr?.updatePointCloud(cloud, toggles.pointColorMode, getOrientedBoxes())
+  },
+)
+
+watch(
+  () => toggles.pointColorMode,
+  (mode) => {
+    overlayMgr?.updatePointCloudUniforms(mode, getOrientedBoxes())
+  },
+)
+
 watch(
   () => [
-    store.state.workspace,
-    store.state.pointCloud,
     toggles.showPointCloud,
     toggles.showTrajectories,
     toggles.showStaticMap,
     toggles.showOccupancy,
     toggles.showSceneFlow,
-    toggles.pointColorMode,
-    store.state.selectedTrackIds.join(','),
   ],
   () => {
-    void syncAllSceneLayers()
+    if (toggles.showOccupancy) {
+      store.ensureFrameOccupancy()
+    }
+    overlayMgr?.setVisibility(toggles)
+  },
+)
+
+watch(
+  () => store.state.selectedTrackIds.join(','),
+  () => {
+    const ws = store.state.workspace
+    if (ws && overlayMgr) {
+      overlayMgr.updateTrajectories(
+        store.trajectories.value,
+        ws.ontology,
+        store.state.selectedTrackIds,
+      )
+      if (toggles.pointColorMode === 'box_focus') {
+        overlayMgr.updatePointCloudUniforms(toggles.pointColorMode, getOrientedBoxes())
+      }
+    }
+    drawCameraProjectionOverlay()
   },
 )
 

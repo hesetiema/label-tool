@@ -144,24 +144,51 @@ export function parsePcdBuffer(buffer: ArrayBuffer): PointCloudData {
 
   if (header.encoding === 'binary') {
     const view = new DataView(buffer, dataOffset)
-    const maxPts = Math.min(
-      header.points,
-      Math.floor((buffer.byteLength - dataOffset) / Math.max(1, header.pointStep)),
-    )
-    for (let i = 0; i < maxPts; i++) {
-      const base = i * header.pointStep
-      const x = readBinaryScalar(view, base + header.byteOffset[ix], header.type[ix], header.size[ix])
-      const y = readBinaryScalar(view, base + header.byteOffset[iy], header.type[iy], header.size[iy])
-      const z = readBinaryScalar(view, base + header.byteOffset[iz], header.type[iz], header.size[iz])
-      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
-      positions[valid * 3] = x
-      positions[valid * 3 + 1] = y
-      positions[valid * 3 + 2] = z
-      intensities[valid] =
-        ii >= 0
-          ? readBinaryScalar(view, base + header.byteOffset[ii], header.type[ii], header.size[ii])
-          : 0.5
-      valid++
+    const step = Math.max(1, header.pointStep)
+    const maxPts = Math.min(header.points, Math.floor((buffer.byteLength - dataOffset) / step))
+    const offX = header.byteOffset[ix]
+    const offY = header.byteOffset[iy]
+    const offZ = header.byteOffset[iz]
+    const offI = ii >= 0 ? header.byteOffset[ii] : -1
+
+    const fastFloat32 =
+      header.type[ix] === 'F' &&
+      header.size[ix] === 4 &&
+      header.type[iy] === 'F' &&
+      header.size[iy] === 4 &&
+      header.type[iz] === 'F' &&
+      header.size[iz] === 4 &&
+      (ii < 0 || (header.type[ii] === 'F' && header.size[ii] === 4))
+
+    if (fastFloat32) {
+      for (let i = 0; i < maxPts; i++) {
+        const base = i * step
+        const x = view.getFloat32(base + offX, true)
+        const y = view.getFloat32(base + offY, true)
+        const z = view.getFloat32(base + offZ, true)
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
+        const p3 = valid * 3
+        positions[p3] = x
+        positions[p3 + 1] = y
+        positions[p3 + 2] = z
+        intensities[valid] = offI >= 0 ? view.getFloat32(base + offI, true) : 0.5
+        valid++
+      }
+    } else {
+      for (let i = 0; i < maxPts; i++) {
+        const base = i * step
+        const x = readBinaryScalar(view, base + offX, header.type[ix], header.size[ix])
+        const y = readBinaryScalar(view, base + offY, header.type[iy], header.size[iy])
+        const z = readBinaryScalar(view, base + offZ, header.type[iz], header.size[iz])
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
+        const p3 = valid * 3
+        positions[p3] = x
+        positions[p3 + 1] = y
+        positions[p3 + 2] = z
+        intensities[valid] =
+          offI >= 0 ? readBinaryScalar(view, base + offI, header.type[ii], header.size[ii]) : 0.5
+        valid++
+      }
     }
   } else {
     const body = utf8Decoder.decode(bytes.subarray(dataOffset))
@@ -203,10 +230,12 @@ export function parseKittiBinBuffer(buffer: ArrayBuffer): PointCloudData {
   const positions = new Float32Array(count * 3)
   const intensities = new Float32Array(count)
   for (let i = 0; i < count; i++) {
-    positions[i * 3] = floats[i * stride]
-    positions[i * 3 + 1] = floats[i * stride + 1]
-    positions[i * 3 + 2] = floats[i * stride + 2]
-    intensities[i] = stride === 4 ? floats[i * stride + 3] : 0.5
+    const p3 = i * 3
+    const s = i * stride
+    positions[p3] = floats[s]
+    positions[p3 + 1] = floats[s + 1]
+    positions[p3 + 2] = floats[s + 2]
+    intensities[i] = stride === 4 ? floats[s + 3] : 0.5
   }
   return {
     positions,
@@ -214,6 +243,16 @@ export function parseKittiBinBuffer(buffer: ArrayBuffer): PointCloudData {
     count,
     bounds: computeBounds(positions, count),
   }
+}
+
+/**
+ * Format-dispatching binary point cloud parser (`.bin` KITTI or `.pcd` ASCII/Binary).
+ */
+export function parsePointCloudBuffer(buffer: ArrayBuffer, uriHint = ''): PointCloudData {
+  if (uriHint.toLowerCase().endsWith('.bin')) {
+    return parseKittiBinBuffer(buffer)
+  }
+  return parsePcdBuffer(buffer)
 }
 
 /**

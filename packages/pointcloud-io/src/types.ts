@@ -1,5 +1,17 @@
 export type Vec3Tuple = [number, number, number]
 
+export interface PointCloudSpatialGrid {
+  cellSizeM: number
+  minX: number
+  minY: number
+  gridWidth: number
+  gridHeight: number
+  /** CSR prefix sums of length gridWidth * gridHeight + 1 */
+  cellOffsets: Int32Array
+  /** Flat point indices grouped by cell, length === cloud.count */
+  pointIndices: Int32Array
+}
+
 export interface PointCloudData {
   positions: Float32Array
   intensities?: Float32Array
@@ -8,6 +20,8 @@ export interface PointCloudData {
     min: Vec3Tuple
     max: Vec3Tuple
   }
+  /** Optional 2D CSR spatial index built off-thread for O(local cells) box queries & PCA fit */
+  spatialGrid?: PointCloudSpatialGrid
 }
 
 export interface OrientedBox3D {

@@ -21,11 +21,72 @@ import type {
   TrafficSignal4D,
   TrackTrajectoryPolyline,
 } from '@label-platform/kernel'
-import { colorizePointCloud, type OrientedBox3D, type PointCloudData } from '@label-platform/pointcloud-io'
+import type { OrientedBox3D, PointCloudData } from '@label-platform/pointcloud-io'
 import type { TrackObbVisualParams } from './sceneBridge'
 
 const UNIT_BOX_GEOM = new THREE.BoxGeometry(1, 1, 1)
 const UNIT_EDGES_GEOM = new THREE.EdgesGeometry(UNIT_BOX_GEOM)
+const MAX_GPU_BOXES = 32
+
+const POINT_CLOUD_VERTEX_SHADER = /* glsl */ `
+  attribute float aIntensity;
+  uniform int uColorMode;
+  uniform float uMinZ;
+  uniform float uMaxZ;
+  uniform float uPointSize;
+  uniform int uBoxCount;
+  uniform vec3 uBoxCenters[${MAX_GPU_BOXES}];
+  uniform vec3 uBoxHalfSizes[${MAX_GPU_BOXES}];
+  uniform vec2 uBoxCosSin[${MAX_GPU_BOXES}];
+  varying vec3 vColor;
+
+  vec3 viridisRamp(float t) {
+    float c = clamp(t, 0.0, 1.0);
+    return vec3(
+      0.16 + 0.78 * pow(c, 1.35),
+      0.30 + 0.62 * sin(c * 3.14159265 * 0.88),
+      0.88 - 0.55 * c
+    );
+  }
+
+  void main() {
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    gl_PointSize = clamp(uPointSize * (260.0 / max(1.0, -mvPos.z)), 1.5, 6.0);
+
+    if (uColorMode == 2 && uBoxCount > 0) {
+      bool inside = false;
+      for (int i = 0; i < ${MAX_GPU_BOXES}; i++) {
+        if (i >= uBoxCount) break;
+        vec3 d = position - uBoxCenters[i];
+        vec3 h = uBoxHalfSizes[i];
+        if (abs(d.z) <= h.z) {
+          vec2 cs = uBoxCosSin[i];
+          float lx = d.x * cs.x - d.y * cs.y;
+          float ly = d.x * cs.y + d.y * cs.x;
+          if (abs(lx) <= h.x && abs(ly) <= h.y) {
+            inside = true;
+            break;
+          }
+        }
+      }
+      vColor = inside ? vec3(0.16, 0.92, 0.78) : vec3(0.28, 0.36, 0.48);
+    } else if (uColorMode == 1) {
+      float normI = aIntensity > 1.5 ? aIntensity / 255.0 : aIntensity;
+      vColor = viridisRamp(normI);
+    } else {
+      float t = (position.z - uMinZ) / max(0.01, uMaxZ - uMinZ);
+      vColor = viridisRamp(t);
+    }
+  }
+`
+
+const POINT_CLOUD_FRAGMENT_SHADER = /* glsl */ `
+  varying vec3 vColor;
+  void main() {
+    gl_FragColor = vec4(vColor, 1.0);
+  }
+`
 
 export function createTrackObbFactory(): CustomObjectFactory {
   return (dto: CustomObjectDTO): CustomObjectHandle => {
@@ -127,6 +188,20 @@ export class FourDOverlayManager {
   private occGroup = new THREE.Group()
   private flowGroup = new THREE.Group()
   private unregisterOverlay: (() => void) | null = null
+  private uploadedCloudRef: PointCloudData | null = null
+  private cloudMaterial: THREE.ShaderMaterial | null = null
+  private boxCentersUniform: THREE.Vector3[] = Array.from(
+    { length: MAX_GPU_BOXES },
+    () => new THREE.Vector3(),
+  )
+  private boxHalfSizesUniform: THREE.Vector3[] = Array.from(
+    { length: MAX_GPU_BOXES },
+    () => new THREE.Vector3(),
+  )
+  private boxCosSinUniform: THREE.Vector2[] = Array.from(
+    { length: MAX_GPU_BOXES },
+    () => new THREE.Vector2(1, 0),
+  )
 
   constructor(runtime: ThreeRuntime) {
     this.runtime = runtime
@@ -158,26 +233,73 @@ export class FourDOverlayManager {
     colorMode: OverlayVisibilityToggles['pointColorMode'],
     boxes: OrientedBox3D[],
   ): void {
-    this.clearGroup(this.cloudGroup)
     if (!cloud || cloud.count === 0) {
-      this.runtime.invalidateBounds()
-      this.runtime.invalidate()
+      if (this.uploadedCloudRef !== null) {
+        this.clearGroup(this.cloudGroup)
+        this.uploadedCloudRef = null
+        this.cloudMaterial = null
+        this.runtime.invalidateBounds()
+        this.runtime.invalidate()
+      }
       return
     }
 
-    const geom = new THREE.BufferGeometry()
-    geom.setAttribute('position', new THREE.BufferAttribute(cloud.positions, 3))
-    const colors = colorizePointCloud(cloud, colorMode, boxes)
-    geom.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    // Upload GPU VBO attributes ONCE per PointCloudData reference; subsequent color/box
+    // updates only patch lightweight ShaderMaterial uniforms (0 ms CPU, 0 bytes GPU upload).
+    if (cloud !== this.uploadedCloudRef || !this.cloudMaterial) {
+      this.clearGroup(this.cloudGroup)
+      const geom = new THREE.BufferGeometry()
+      geom.setAttribute('position', new THREE.BufferAttribute(cloud.positions, 3))
+      const intensities = cloud.intensities ?? new Float32Array(cloud.count).fill(0.5)
+      geom.setAttribute('aIntensity', new THREE.BufferAttribute(intensities, 1))
 
-    const mat = new THREE.PointsMaterial({
-      size: 0.11,
-      vertexColors: true,
-      sizeAttenuation: true,
-    })
-    const pts = new THREE.Points(geom, mat)
-    this.cloudGroup.add(pts)
-    this.runtime.invalidateBounds()
+      // Adaptive Z color ramp window (handles both flat z=0 and roof-mounted sloped LiDAR)
+      const zMin = Math.max(cloud.bounds.min[2], -3.2)
+      const zMax = Math.min(cloud.bounds.max[2], zMin + 4.5)
+
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: POINT_CLOUD_VERTEX_SHADER,
+        fragmentShader: POINT_CLOUD_FRAGMENT_SHADER,
+        uniforms: {
+          uColorMode: { value: 0 },
+          uMinZ: { value: zMin },
+          uMaxZ: { value: Math.max(zMin + 1.0, zMax) },
+          uPointSize: { value: 0.14 },
+          uBoxCount: { value: 0 },
+          uBoxCenters: { value: this.boxCentersUniform },
+          uBoxHalfSizes: { value: this.boxHalfSizesUniform },
+          uBoxCosSin: { value: this.boxCosSinUniform },
+        },
+      })
+
+      const pts = new THREE.Points(geom, mat)
+      pts.frustumCulled = false
+      this.cloudGroup.add(pts)
+      this.uploadedCloudRef = cloud
+      this.cloudMaterial = mat
+      this.runtime.invalidateBounds()
+    }
+
+    this.updatePointCloudUniforms(colorMode, boxes)
+  }
+
+  updatePointCloudUniforms(
+    colorMode: OverlayVisibilityToggles['pointColorMode'],
+    boxes: OrientedBox3D[],
+  ): void {
+    const mat = this.cloudMaterial
+    if (!mat) return
+    mat.uniforms.uColorMode.value =
+      colorMode === 'intensity' ? 1 : colorMode === 'box_focus' ? 2 : 0
+
+    const count = Math.min(boxes.length, MAX_GPU_BOXES)
+    mat.uniforms.uBoxCount.value = count
+    for (let i = 0; i < count; i++) {
+      const b = boxes[i]
+      this.boxCentersUniform[i].set(b.center[0], b.center[1], b.center[2])
+      this.boxHalfSizesUniform[i].set(b.size[0] * 0.5, b.size[1] * 0.5, b.size[2] * 0.5)
+      this.boxCosSinUniform[i].set(Math.cos(-b.yaw), Math.sin(-b.yaw))
+    }
     this.runtime.invalidate()
   }
 
@@ -324,6 +446,8 @@ export class FourDOverlayManager {
 
   dispose(): void {
     this.clearGroup(this.cloudGroup)
+    this.uploadedCloudRef = null
+    this.cloudMaterial = null
     this.clearGroup(this.trajGroup)
     this.clearGroup(this.mapGroup)
     this.clearGroup(this.occGroup)

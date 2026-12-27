@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   FakeRuntime,
@@ -6,17 +8,20 @@ import {
 } from '@scenio/scene-editor'
 import {
   DEFAULT_ONTOLOGY_V2_1,
+  REAL_000970_OBJECTS,
   createSeededOrchestrator,
   materializeFrameBoxes,
 } from '@label-platform/kernel'
 import {
   autoFitBoxToPoints,
+  buildSpatialGrid2D,
   colorizePointCloud,
   countPointsInBox,
   parsePcdBuffer,
   projectBoxToCamera,
   synthesizeDrivingPointCloud,
 } from '@label-platform/pointcloud-io'
+import { PointCloudWorkerClient } from '@workbench/workers/pointCloudWorkerClient'
 import {
   TRACK_OBB_FACTORY,
   create4DSceneDocument,
@@ -153,5 +158,71 @@ describe('PointCloud IO & @scenio/scene-editor Headless Bridge', () => {
     expect(tx.ok).toBe(true)
     expect(tx.updatedBoxes).toHaveLength(1)
     expect(editor.canUndo).toBe(true)
+  })
+
+  it('M2 binary PCD fast-path & 2D CSR spatial grid match brute-force with 0 error on real 66,899-point 000970.pcd', async () => {
+    const pcdPath = resolve(process.cwd(), 'public/data/000970.pcd')
+    const raw = readFileSync(pcdPath)
+    const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)
+
+    // Warmup JIT once before timing to avoid cold-start variance under parallel test workers
+    parsePcdBuffer(ab)
+    const tParse0 = performance.now()
+    const cloudBrute = parsePcdBuffer(ab)
+    const parseMs = performance.now() - tParse0
+    expect(cloudBrute.count).toBe(66899)
+    expect(parseMs).toBeLessThan(150)
+
+    const grid = buildSpatialGrid2D(cloudBrute, 1.0)
+    expect(grid.pointIndices.length).toBe(66899)
+    const cloudCsr = { ...cloudBrute, spatialGrid: grid }
+
+    const boxes = REAL_000970_OBJECTS.map((o) => ({
+      id: o.objId,
+      category: o.objType,
+      center: [...o.position] as [number, number, number],
+      size: [...o.scale] as [number, number, number],
+      yaw: o.yaw,
+    }))
+
+    // Exact mathematical equivalence across all 24 real boxes
+    const tBrute0 = performance.now()
+    const bruteCounts = boxes.map((b) => countPointsInBox(cloudBrute, b))
+    const bruteMs = performance.now() - tBrute0
+    // Warm up CSR branch once
+    countPointsInBox(cloudCsr, boxes[0])
+    const tCsr0 = performance.now()
+    const csrCounts = boxes.map((b) => countPointsInBox(cloudCsr, b))
+    const csrMs = performance.now() - tCsr0
+    expect(csrCounts).toEqual(bruteCounts)
+    expect(csrMs).toBeLessThan(Math.max(15, bruteMs))
+
+    // PCA auto-fit equivalence on a real nearby car (id '1')
+    const nearCar = boxes.find((b) => b.id === '1')!
+    const fitBrute = autoFitBoxToPoints(cloudBrute, nearCar)
+    const fitCsr = autoFitBoxToPoints(cloudCsr, nearCar)
+    expect(fitCsr.yaw).toBeCloseTo(fitBrute.yaw, 5)
+    expect(fitCsr.center[0]).toBeCloseTo(fitBrute.center[0], 5)
+    expect(fitCsr.center[1]).toBeCloseTo(fitBrute.center[1], 5)
+
+    // WorkerClient LRU & sync fallback attaches spatialGrid automatically
+    const workerClient = new PointCloudWorkerClient(8)
+    const synth1 = await workerClient.synthesize({
+      cacheKey: 'test-synth-1',
+      seed: 99,
+      egoOffset: [0, 0, 0],
+      boxes: [nearCar],
+    })
+    expect(synth1.spatialGrid).toBeDefined()
+    expect(synth1.spatialGrid!.pointIndices.length).toBe(synth1.count)
+    const synth2 = await workerClient.synthesize({
+      cacheKey: 'test-synth-1',
+      seed: 99,
+      egoOffset: [0, 0, 0],
+      boxes: [nearCar],
+    })
+    // Cache hit returns identical reference
+    expect(synth2).toBe(synth1)
+    workerClient.dispose()
   })
 })
