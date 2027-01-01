@@ -11,7 +11,12 @@
  * 约定：所有会改变标注的编辑动作都走 mutate()，保证撤销栈完整。
  */
 import { ref, computed, nextTick, watch, shallowRef } from 'vue'
-import type { PointCloudViewer, OccupancyLayerData } from '../viewer/PointCloudViewer'
+import type {
+  PointCloudViewer,
+  OccupancyLayerData,
+  TransformMode,
+  TransformSpace,
+} from '../viewer/PointCloudViewer'
 import { HistoryStack, cloneBoxes } from '../core/history'
 import { extractTrajectories, type FrameData } from '../core/sequence/sequence'
 import type { TemporalReport } from '../core/sequence/temporalQA'
@@ -70,6 +75,9 @@ export function createStudioCore() {
   const viewportRef = ref<HTMLDivElement | null>(null)
   const camViewRef = ref<{ redraw: () => void } | null>(null)
   let viewer: PointCloudViewer | null = null
+  /** 3D 视口 Gizmo 变换模式与坐标系（由 @scenio/scene-editor ThreeRuntime 驱动） */
+  const gizmoMode = ref<TransformMode>('translate')
+  const gizmoSpace = ref<TransformSpace>('world')
 
   // ---- 标注数据 ----
   const boxes = ref<Box3D[]>([])
@@ -584,7 +592,7 @@ export function createStudioCore() {
       edlEnabled: edlEnabled.value,
       isolateBounds,
     })
-    viewer.setBoxes(display, selectedIds.value, primaryId.value, colorOf)
+    viewer.setBoxes(display, selectedIds.value, primaryId.value, colorOf, lockedIds.value)
     // 悬停光晕单独一层：它的几何体不随框重建，框被拖动时要跟着挪
     viewer.setHover(hoverId.value ? (visibleBoxes.value.find((b) => b.id === hoverId.value) ?? null) : null)
     // 4D 轨迹叠加：关闭时传空数组清掉轨迹层
@@ -848,6 +856,8 @@ export function createStudioCore() {
     calib,
     imageUrl,
     tool,
+    gizmoMode,
+    gizmoSpace,
     showOrtho,
     orthoMax,
     colorBy,

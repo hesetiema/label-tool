@@ -8,9 +8,12 @@ importers:
 
   .:
     dependencies:
+      '@scenio/scene-editor':
+        specifier: file:../../220 - Now/scene-studio/packages/scene-editor
+        version: file:../../220 - Now/scene-studio/packages/scene-editor(three@0.186.1)
       three:
-        specifier: ^0.171.0
-        version: 0.171.0
+        specifier: ^0.186.0
+        version: 0.186.1
       vue:
         specifier: ^3.5.13
         version: 3.5.46(typescript@5.6.3)
@@ -25,8 +28,8 @@ importers:
         specifier: ^22.10.2
         version: 22.20.5
       '@types/three':
-        specifier: ^0.171.0
-        version: 0.171.0
+        specifier: ^0.186.0
+        version: 0.186.0
       '@vitejs/plugin-vue':
         specifier: ^5.2.1
         version: 5.2.4(vite@6.4.6(@types/node@22.20.5))(vue@3.5.46(typescript@5.6.3))
@@ -73,6 +76,47 @@ importers:
         specifier: ^2.2.0
         version: 2.2.12(typescript@5.6.3)
 
+  apps/server:
+    dependencies:
+      '@label-platform/kernel':
+        specifier: workspace:*
+        version: link:../../packages/platform-kernel
+      '@label-platform/pointcloud-io':
+        specifier: workspace:*
+        version: link:../../packages/pointcloud-io
+
+  apps/workbench:
+    dependencies:
+      '@label-platform/kernel':
+        specifier: workspace:*
+        version: link:../../packages/platform-kernel
+      '@label-platform/pointcloud-io':
+        specifier: workspace:*
+        version: link:../../packages/pointcloud-io
+      '@scenio/scene-editor':
+        specifier: file:../../../../220 - Now/scene-studio/packages/scene-editor
+        version: file:../../220 - Now/scene-studio/packages/scene-editor(three@0.186.1)
+      three:
+        specifier: ^0.186.0
+        version: 0.186.1
+      vue:
+        specifier: ^3.5.13
+        version: 3.5.46(typescript@5.6.3)
+    devDependencies:
+      '@types/three':
+        specifier: ^0.186.0
+        version: 0.186.0
+      '@vitejs/plugin-vue':
+        specifier: ^5.2.1
+        version: 5.2.4(vite@6.4.6(@types/node@22.20.5))(vue@3.5.46(typescript@5.6.3))
+      vite:
+        specifier: ^6.0.7
+        version: 6.4.6(@types/node@22.20.5)
+
+  packages/platform-kernel: {}
+
+  packages/pointcloud-io: {}
+
 packages:
 
   '@babel/helper-string-parser@7.29.15':
@@ -101,6 +145,9 @@ packages:
 
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
+
+  '@dimforge/rapier3d-compat@0.12.0':
+    resolution: {integrity: sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow==}
 
   '@esbuild/aix-ppc64@0.25.12':
     resolution: {integrity: sha512-Hhmwd6CInZ3dwpuGTF8fJG6yoWmsToE+vYgD4nytZVxcu1ulHpUQRAB1UJ8+N1Am3Mz4+xOByoQoSZf4D+CpkA==}
@@ -469,6 +516,17 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@scenio/scene-editor@file:../../220 - Now/scene-studio/packages/scene-editor':
+    resolution: {directory: ../../220 - Now/scene-studio/packages/scene-editor, type: directory}
+    peerDependencies:
+      three: ^0.186.0
+      three-mesh-bvh: ^0.9.18
+    peerDependenciesMeta:
+      three:
+        optional: true
+      three-mesh-bvh:
+        optional: true
+
   '@size-limit/file@14.3.0':
     resolution: {integrity: sha512-GWKOi0rorXPbYmwbT926Z91t28rg5gd5hv8ywY1FNcaYf8NbibgK5K5YabYbLkV6KpGwuuixBRtIzl3ZpPzUfw==}
     engines: {node: ^22.19.0 || ^24.5.0 || >=26.0.0}
@@ -499,8 +557,8 @@ packages:
   '@types/stats.js@0.17.4':
     resolution: {integrity: sha512-jIBvWWShCvlBqBNIZt0KAshWpvSjhkwkEu4ZUcASoAvhmrgAUI2t1dXrjSL4xXVLB4FznPrIsX3nKXFl/Dt4vA==}
 
-  '@types/three@0.171.0':
-    resolution: {integrity: sha512-oLuT1SAsT+CUg/wxUTFHo0K3NtJLnx9sJhZWQJp/0uXqFpzSk1hRHmvWvpaAWSfvx2db0lVKZ5/wV0I0isD2mQ==}
+  '@types/three@0.186.0':
+    resolution: {integrity: sha512-mxYSBpDC+D0pLfSP6sW4WZTcT+nrtmZcimMqnVmy36Hte3XpeYSrvgg4TRdaM1GemGog1AWzI5qL2VoIfMXbJQ==}
 
   '@types/webxr@0.5.24':
     resolution: {integrity: sha512-h8fgEd/DpoS9CBrjEQXR+dIDraopAEfu4wYVNY2tEPwk60stPWhvZMf4Foo5FakuQ7HFZoa8WceaWFervK2Ovg==}
@@ -652,9 +710,6 @@ packages:
 
   '@vue/shared@3.5.46':
     resolution: {integrity: sha512-P1WePbdzHrcIciWtmY2Im9EFhdakd3rZxYqvalOa3SfoxtF35Q8Uhmj1tKn6bWP4utcOpN8ao6BoJUItq0Uf+g==}
-
-  '@webgpu/types@0.1.74':
-    resolution: {integrity: sha512-lgiI4hbuLcI9unnm2cL/tvCaQU45dp0xcLWJh5uB/9MBGvIA4F8XIk7nSiBeg+K4xWGYwgZKn80LmERI5CxoTA==}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -930,8 +985,8 @@ packages:
   magicast@0.5.5:
     resolution: {integrity: sha512-UicdXN8zQ3JHlxVq+28afMXPr1z7WNY6+7EJnzTdQWkTAlMLF5fNCCKxJHBQwGaNGR11581EiQmQzx73+MvszA==}
 
-  meshoptimizer@0.18.1:
-    resolution: {integrity: sha512-ZhoIoL7TNV4s5B6+rx5mC//fw8/POGyNxS/DZyCJeiZ12ScLfVwRE/GfsxwiTkMYYD5DmK2/JXnEVXqL4rF+Sw==}
+  meshoptimizer@1.1.1:
+    resolution: {integrity: sha512-oRFNWJRDA/WTrVj7NWvqa5HqE1t9MYDj2VaWirQCzCCrAd2GHrqR/sQezCxiWATPNlKTcRaPRHPJwIRoPBAp5g==}
 
   minimatch@11.0.9:
     resolution: {integrity: sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==}
@@ -1050,8 +1105,8 @@ packages:
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
 
-  three@0.171.0:
-    resolution: {integrity: sha512-Y/lAXPaKZPcEdkKjh0JOAHVv8OOnv/NDJqm0wjfCzyQmfKxV7zvkwsnBgPBKTzJHToSOhRGQAGbPJObT59B/PQ==}
+  three@0.186.1:
+    resolution: {integrity: sha512-blFeqb49wRCSGUGj7gtpfnSGHy2lwDk94RhUmS1c/hTby70kvChbWpkJ4Pm1390LqzzvTmzgXKHPEafJwCb8jA==}
 
   tinybench@6.2.5:
     resolution: {integrity: sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA==}
@@ -1226,6 +1281,9 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@babel/helper-string-parser@7.29.15': {}
@@ -1254,6 +1312,8 @@ snapshots:
     dependencies:
       hashery: 1.5.1
       keyv: 5.6.0
+
+  '@dimforge/rapier3d-compat@0.12.0': {}
 
   '@esbuild/aix-ppc64@0.25.12':
     optional: true
@@ -1480,6 +1540,12 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.68.8':
     optional: true
 
+  '@scenio/scene-editor@file:../../220 - Now/scene-studio/packages/scene-editor(three@0.186.1)':
+    dependencies:
+      zod: 4.6.7
+    optionalDependencies:
+      three: 0.186.1
+
   '@size-limit/file@14.3.0(size-limit@14.3.0)':
     dependencies:
       size-limit: 14.3.0
@@ -1505,14 +1571,14 @@ snapshots:
 
   '@types/stats.js@0.17.4': {}
 
-  '@types/three@0.171.0':
+  '@types/three@0.186.0':
     dependencies:
+      '@dimforge/rapier3d-compat': 0.12.0
       '@tweenjs/tween.js': 23.1.3
       '@types/stats.js': 0.17.4
       '@types/webxr': 0.5.24
-      '@webgpu/types': 0.1.74
       fflate: 0.8.3
-      meshoptimizer: 0.18.1
+      meshoptimizer: 1.1.1
 
   '@types/webxr@0.5.24': {}
 
@@ -1728,8 +1794,6 @@ snapshots:
       '@vue/shared': 3.5.46
 
   '@vue/shared@3.5.46': {}
-
-  '@webgpu/types@0.1.74': {}
 
   acorn-jsx@5.3.2(acorn@8.19.0):
     dependencies:
@@ -2015,7 +2079,7 @@ snapshots:
       '@babel/types': 7.29.15
       source-map-js: 1.2.4
 
-  meshoptimizer@0.18.1: {}
+  meshoptimizer@1.1.1: {}
 
   minimatch@11.0.9:
     dependencies:
@@ -2140,7 +2204,7 @@ snapshots:
 
   std-env@4.3.0: {}
 
-  three@0.171.0: {}
+  three@0.186.1: {}
 
   tinybench@6.2.5: {}
 
@@ -2258,3 +2322,5 @@ snapshots:
   xml-name-validator@5.0.0: {}
 
   yocto-queue@0.1.0: {}
+
+  zod@4.6.7: {}

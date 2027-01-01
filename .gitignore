@@ -1,27 +1,17 @@
-# 依赖与构建产物
 node_modules/
 dist/
+apps/**/dist/
+packages/**/dist/
 *.tsbuildinfo
-
-# 测试覆盖率（vitest --coverage 的 text/lcov 产物）
 coverage/
-
-# 本地数据集 / 大数据文件（不入库）
 datasets/
-
-# 测试运行时临时文件（每支测试各一个 bundle，正常结束后脚本自删）
+.data/
 tests/.*.bundle.mjs
-
-# 浏览器自动化临时 profile / 截图
 .tmp-edge-*/
 .traj_*.png
-
-# 编辑器 / 系统文件
 .DS_Store
 Thumbs.db
 *.log
 .idea/
 .vscode/
-
-# WorkBuddy 本地工作数据（日志、记忆等，非源码）
 .workbuddy/

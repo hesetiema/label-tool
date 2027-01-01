@@ -1,0 +1,13 @@
+{
+  "name": "@label-platform/server",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --experimental-strip-types src/main.ts"
+  },
+  "dependencies": {
+    "@label-platform/kernel": "workspace:*",
+    "@label-platform/pointcloud-io": "workspace:*"
+  }
+}

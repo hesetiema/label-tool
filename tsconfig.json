@@ -17,8 +17,24 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@label-platform/kernel": ["packages/platform-kernel/src/index.ts"],
+      "@label-platform/kernel/*": ["packages/platform-kernel/src/*"],
+      "@label-platform/pointcloud-io": ["packages/pointcloud-io/src/index.ts"],
+      "@label-platform/pointcloud-io/*": ["packages/pointcloud-io/src/*"],
+      "@workbench/*": ["apps/workbench/src/*"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue", "tests/**/*.ts"]
+  "include": [
+    "packages/**/*.ts",
+    "apps/**/*.ts",
+    "apps/**/*.d.ts",
+    "apps/**/*.vue",
+    "tests/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "apps/**/dist",
+    "legacy"
+  ]
 }

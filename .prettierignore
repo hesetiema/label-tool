@@ -1,9 +1,12 @@
 dist
+apps/workbench/dist
 coverage
 node_modules
 pnpm-lock.yaml
 public
 docs
+legacy
+.data
 .workbuddy
 *.md
 THIRD_PARTY_NOTICES.md

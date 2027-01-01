@@ -1,0 +1,23 @@
+{
+  "name": "@label-platform/workbench",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@label-platform/kernel": "workspace:*",
+    "@label-platform/pointcloud-io": "workspace:*",
+    "@scenio/scene-editor": "file:../../../../220 - Now/scene-studio/packages/scene-editor",
+    "three": "^0.186.0",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vite": "^6.0.7"
+  }
+}
